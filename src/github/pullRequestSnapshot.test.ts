@@ -89,6 +89,22 @@ describe("createPullRequestSnapshotFetcher", () => {
     await expect(fetched).rejects.toMatchObject({ retryAfterMs: undefined });
   });
 
+  it("reports the repository the head branch lives in", async () => {
+    const respond = (head: Record<string, unknown>) =>
+      createPullRequestSnapshotFetcher(auth, "42", {
+        fetch: async () => json(200, pull(7, { head: { sha: "sha7", ...head } })),
+      })("unkey/api", 7);
+
+    await expect(respond({ repo: { full_name: "unkey/api" } })).resolves.toMatchObject({
+      snapshot: { headRepo: "unkey/api" },
+    });
+    await expect(respond({ repo: { full_name: "someone/api" } })).resolves.toMatchObject({
+      snapshot: { headRepo: "someone/api" },
+    });
+    const deletedFork = await respond({ repo: null });
+    expect(deletedFork.snapshot?.headRepo).toBeUndefined();
+  });
+
   it("returns absence for a missing pull request and reports remaining budget", async () => {
     const fetchFn = vi.fn(async () =>
       json(404, { message: "Not Found" }, { "x-ratelimit-remaining": "8" }),

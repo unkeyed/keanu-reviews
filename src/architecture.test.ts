@@ -39,6 +39,7 @@ const GITHUB_BASELINE = [
   "GET /repos/{owner}/{repo}/commits/{sha}/pulls",
   "GET /users/{login}",
   "POST /repos/{owner}/{repo}/issues/{number}/comments",
+  "POST /repos/{owner}/{repo}/dispatches",
   "POST /app/installations/{installation_id}/access_tokens",
   "GET /user",
   "GET https://github.com/login/oauth/authorize",
@@ -46,7 +47,12 @@ const GITHUB_BASELINE = [
 ];
 
 const SLACK_CLIENT_FILES = ["slack/gateway.ts"];
-const GITHUB_POST_FILES = ["github/comments.ts", "github/http.ts", "github/oauth.ts"];
+const GITHUB_POST_FILES = [
+  "github/comments.ts",
+  "github/dispatches.ts",
+  "github/http.ts",
+  "github/oauth.ts",
+];
 const GITHUB_MINT_FILES = ["github/octokitAuth.ts"];
 
 function walk(dir: string): string[] {

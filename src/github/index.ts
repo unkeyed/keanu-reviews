@@ -22,6 +22,11 @@ export {
 export { createGithubAttachmentMirror, type ImageEmbedder } from "./attachments.ts";
 export type { PrForShaFetcher } from "./ci.ts";
 export { createPrCommenter, type PrCommenter } from "./comments.ts";
+export {
+  createRepositoryDispatcher,
+  type RepositoryDispatch,
+  type RepositoryDispatcher,
+} from "./dispatches.ts";
 export { shouldSkipActor } from "./actors.ts";
 export {
   GithubOAuthError,

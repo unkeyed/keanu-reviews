@@ -95,6 +95,7 @@ function snapshot(
     requestedReviewers: [],
     state: "closed",
     merged: false,
+    headRepo: "unkey/api",
     ...over,
   };
 }
