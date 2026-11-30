@@ -56,6 +56,7 @@ the first four into GitHub and Slack in the next steps:
 | `PUBLIC_URL/webhooks/github` | GitHub App webhook | Step 3 |
 | `PUBLIC_URL/oauth/github/callback` | GitHub OAuth (account linking) | Step 3 |
 | `PUBLIC_URL/slack/commands` | Slack `/link-github` + `/link-slack` commands | Step 4 |
+| `PUBLIC_URL/slack/keanu` | Slack `/keanu` command (CI commands, optional) | Step 4.2c |
 | `PUBLIC_URL/oauth/slack/callback` | Slack OAuth (quiet archiving, optional) | Step 4.2b |
 | `PUBLIC_URL/github-attachments/<signature>/<id>.<ext>` | Slack's image fetcher (images pasted into comments). Public by design: it serves only URLs the bot signed, and only what GitHub serves logged out. | Nothing to set |
 
@@ -109,7 +110,8 @@ Set these to **Read-only**:
 
 > The bot is read-only by design. The only exceptions are the optional merge
 > comment (Step 8.2) and cross-model Pullfrog review (Step 8.3), which need
-> **Pull requests: Read & write**. Leave everything read-only unless you plan to
+> **Pull requests: Read & write**, and CI commands (Step 8.4), which need
+> **Contents: Read & write**. Leave everything read-only unless you plan to
 > enable one of them.
 
 ### 3.3 Subscribe to events
@@ -209,6 +211,19 @@ token). If you skip it, channels still archive — members just get Slack's one
 
 All three env vars must be set together or the service refuses to boot. Each
 teammate then runs `/link-slack` once and approves.
+
+### 4.2c (Optional) CI commands via `/keanu`
+
+Skip this unless you enable CI commands (Step 8.4).
+
+**Slash Commands → Create New Command:**
+
+- **Command:** `/keanu`
+- **Request URL:** `PUBLIC_URL/slack/keanu` (its own endpoint, not `/slack/commands`)
+- **Short description:** "Run a CI command for this PR"
+- **Usage hint:** `deploy | bump-sdk`
+
+No new scope is needed.
 
 ### 4.3 Install to workspace + collect credentials
 
@@ -378,6 +393,29 @@ To enable:
    PULLFROG_CROSS_REVIEW_REPOS=owner/repo,owner/other-repo
    ```
 
+### 8.4 Run CI from a PR with `/keanu` (opt-in GitHub write)
+
+Off by default. When enabled, `/keanu deploy` or `/keanu bump-sdk` fires a
+`repository_dispatch` event on the PR's repository, and that repo's CI does the
+work. A person runs it as a PR comment (first line only, from an owner, member,
+or collaborator) or as the `/keanu` Slack command in the PR's channel (after
+`/link-github`). See [Optional GitHub writes](README.md#optional-github-writes)
+for the event types and payload.
+
+To enable:
+
+1. In the GitHub App settings, change the **Contents** repository permission to
+   **Read & write**, then reinstall or reapprove the app. GitHub requires it to
+   create a `repository_dispatch` event, and without it the dispatch returns `403`.
+2. Make sure each listed repo has CI that listens for `keanu.deploy-preview` and
+   `keanu.bump-sdk`.
+3. Register the `/keanu` Slack command (Step 4.2c).
+4. Set:
+
+   ```bash
+   CI_COMMAND_REPOS=owner/repo
+   ```
+
 ---
 
 ## 9. Deploy
@@ -418,6 +456,8 @@ Every Slack/GitHub API error is logged with actionable detail. Common ones:
 | `PR channel is not ready …` logged at **info**, then resolves | Normal: a child event (CI/comment) arrived before the PR channel existed; it retries and self-heals. |
 | `mergeability not computed yet` (info, retries) | Normal: GitHub computes `mergeable_state` asynchronously; it settles on retry. |
 | Merge comment or cross-model review request fails with `403` | The App lacks write permission. Do Step 8.2 (grant Pull requests: Read & write, reinstall). |
+| CI command fails with `403` | The App lacks **Contents: Read & write**. Do Step 8.4 and reinstall. |
+| `/keanu` answers that CI commands aren't turned on | The PR's repo is missing from `CI_COMMAND_REPOS`. |
 | Cross-model review comment posts but Pullfrog never runs | Pullfrog ignores mentions from non-collaborators. Run `pullfrog config set mention.non-collaborators true --repo owner/repo` (Step 8.3). |
 | `failed to set channel topic` (warn) | Topic is best-effort; if it names a missing scope, add it and reinstall. Channel creation is unaffected. |
 | `/ready` returns not-ready | `DATABASE_URL` is wrong/unreachable, or migrations haven't run (`pnpm db:migrate`). |
@@ -453,6 +493,7 @@ Every Slack/GitHub API error is logged with actionable detail. Common ones:
 | `SLACK_SHIPPED_CHANNEL` | unset (disabled) | `#shipped` announcement channel (id or name) |
 | `GITHUB_COMMENT_ON_MERGE` | `false` | opt-in GitHub write (needs write permission) |
 | `PULLFROG_CROSS_REVIEW_REPOS` | unset (disabled) | opt-in GitHub write: `owner/repo` list for cross-model Pullfrog reviews (Step 8.3) |
+| `CI_COMMAND_REPOS` | unset (disabled) | opt-in GitHub write: `owner/repo` list whose CI runs `/keanu` commands (Step 8.4) |
 | `REMINDER_HOURS` | `12` | hours before a pending-review reminder becomes due |
 | `REMINDER_SUPPRESS_APPROVALS` | `1` | approvals that stop reminders for that PR (reviewers and the channel) |
 | `REMINDER_SCAN_INTERVAL_MS` | `60000` | how often the reminder loop scans |
