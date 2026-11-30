@@ -248,6 +248,15 @@ export async function findByRepoNumber(
   return row as PrRow | undefined;
 }
 
+export async function findByChannelId(db: Db, channelId: string): Promise<PrRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(pullRequests)
+    .where(eq(pullRequests.channelId, channelId))
+    .limit(1);
+  return row as PrRow | undefined;
+}
+
 export async function findAllByRepoNumbers(
   db: Db,
   repoFullName: string,

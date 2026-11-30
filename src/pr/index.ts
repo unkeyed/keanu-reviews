@@ -1,4 +1,5 @@
 export { type PrDeps, isMergeComment, mergeCommentBody } from "./converge.ts";
+export { type CiCommands, onCommentCommand, runCiCommand } from "./ciCommand.ts";
 export { type CrossReview, requestCrossReview } from "./crossReview.ts";
 export { createClosedPullRequestReconciliation } from "./reconcile.ts";
 export {
@@ -14,5 +15,6 @@ export {
   deleteLifecycleClaimsBefore,
   findAllByRepoHeadSha,
   findAllByRepoNumbers,
+  findByChannelId,
   findByRepoNumber,
 } from "./store.ts";

@@ -338,6 +338,7 @@ describe("effect keys", () => {
       reviewRequest: keys.reviewRequest(pr, 7, 2),
       reminder: keys.reminder(pr, 7, 2),
       shipped: keys.shipped(pr),
+      ciCommand: keys.ciCommand(pr, "github:14"),
     } satisfies Record<keyof typeof keys, EffectKey>;
 
     expect(written).toEqual({
@@ -350,6 +351,7 @@ describe("effect keys", () => {
       reviewRequest: { prId: pr, kind: "invite", ref: "7:2" },
       reminder: { prId: pr, kind: "reminder", ref: "7:2" },
       shipped: { prId: pr, kind: "shipped", ref: "shipped" },
+      ciCommand: { prId: pr, kind: "ci_command", ref: "github:14" },
     });
   });
 });

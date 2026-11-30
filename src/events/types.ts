@@ -1,3 +1,5 @@
+import type { CiCommandName, CiCommandParse } from "./commands.ts";
+
 export type PrState = "draft" | "pr" | "closed" | "merged";
 
 export interface GithubActor {
@@ -46,6 +48,8 @@ export interface IssueComment {
   body: string;
   url: string;
   author: GithubActor;
+  /** GitHub's `author_association`, such as OWNER, MEMBER, COLLABORATOR, or NONE. */
+  authorAssociation: string;
 }
 
 export interface Review {
@@ -85,6 +89,8 @@ export interface IssueCommentEvent {
   number: number;
   prAuthorLogin: string | undefined;
   comment: IssueComment;
+  /** Set when the comment's first line is a `/keanu` command. */
+  command: CiCommandParse | undefined;
 }
 
 export interface CheckRunEvent {
@@ -92,6 +98,18 @@ export interface CheckRunEvent {
   repo: string;
   headSha: string;
   prNumbers: readonly number[];
+}
+
+/** A CI command someone ran with `/keanu` in a PR's Slack channel. */
+export interface SlackCiCommandEvent {
+  kind: "slack_ci_command";
+  repo: string;
+  number: number;
+  command: CiCommandName;
+  /** The requester's linked GitHub login. */
+  requestedBy: string;
+  /** Slack's id for this one invocation. */
+  triggerId: string;
 }
 
 export interface IgnoredEvent {
@@ -107,4 +125,5 @@ export type DomainEvent =
   | ReviewEvent
   | IssueCommentEvent
   | CheckRunEvent
+  | SlackCiCommandEvent
   | IgnoredEvent;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Permanent } from "#lib";
+import { CI_COMMAND_NAMES, type CiCommandName, parseCommentCommand } from "./commands.ts";
 import type { DomainEvent, GithubActor, PrSnapshot } from "./types.ts";
 
 const actor = z
@@ -145,7 +146,13 @@ const issueCommentEvent = z
     action: mirrorAction,
     repository,
     issue: z.object({ number: z.number(), user: z.object({ login: z.string() }).nullish() }),
-    comment: z.object({ id: z.number(), body: z.string(), html_url: z.string(), user: actor }),
+    comment: z.object({
+      id: z.number(),
+      body: z.string(),
+      html_url: z.string(),
+      user: actor,
+      author_association: z.string().nullish(),
+    }),
   })
   .transform(
     (p): DomainEvent => ({
@@ -159,7 +166,9 @@ const issueCommentEvent = z
         body: p.comment.body,
         url: p.comment.html_url,
         author: p.comment.user,
+        authorAssociation: p.comment.author_association ?? "NONE",
       },
+      command: parseCommentCommand(p.comment.body),
     }),
   );
 
@@ -177,6 +186,45 @@ const checkRunEvent = z
       repo: p.repository.full_name,
       headSha: p.check_run.head_sha,
       prNumbers: p.check_run.pull_requests?.map((pr) => pr.number) ?? [],
+    }),
+  );
+
+/** Job event for a `/keanu` slash command; GitHub never sends an event by this name. */
+export const SLACK_CI_COMMAND_EVENT = "keanu_slack_command";
+
+export interface SlackCiCommandInput {
+  repo: string;
+  number: number;
+  command: CiCommandName;
+  requestedBy: string;
+  triggerId: string;
+}
+
+/** The job payload for a slash command, shaped so `jobPrKeys` lanes it with the PR's webhooks. */
+export const slackCiCommandRaw = (input: SlackCiCommandInput) => ({
+  action: input.command,
+  repository: { full_name: input.repo },
+  pull_request: { number: input.number },
+  requested_by: input.requestedBy,
+  trigger_id: input.triggerId,
+});
+
+const slackCiCommandEvent = z
+  .object({
+    action: z.enum(CI_COMMAND_NAMES),
+    repository,
+    pull_request: z.object({ number: z.number().int().positive() }),
+    requested_by: z.string().min(1),
+    trigger_id: z.string().min(1),
+  })
+  .transform(
+    (p): DomainEvent => ({
+      kind: "slack_ci_command",
+      repo: p.repository.full_name,
+      number: p.pull_request.number,
+      command: p.action,
+      requestedBy: p.requested_by,
+      triggerId: p.trigger_id,
     }),
   );
 
@@ -207,6 +255,7 @@ const EVENT_PARSERS: Readonly<Record<string, EventParser>> = {
     schema: issueCommentEvent,
     skip: (raw) => unhandledMirrorAction(raw) ?? (raw.issue?.pull_request ? undefined : "not a PR"),
   },
+  [SLACK_CI_COMMAND_EVENT]: { schema: slackCiCommandEvent },
   check_run: {
     schema: checkRunEvent,
     skip: (raw) => (raw.check_run?.status === "completed" ? undefined : "check run not completed"),

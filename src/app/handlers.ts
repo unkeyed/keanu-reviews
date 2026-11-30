@@ -1,7 +1,7 @@
 import { type DomainEvent, type Work, jobArrivalKey, parseEvent } from "#events";
 import { shouldSkipActor } from "#github";
 import { type MirrorDeps, mirrorReview, onIssueComment, onReviewComment } from "#mirror";
-import { requestCrossReview, session } from "#pr";
+import { onCommentCommand, requestCrossReview, runCiCommand, session } from "#pr";
 import type { Dispatch } from "#queue";
 import { type ReviewDeps, onCheckRun, onPullRequest, onReviewSubmitted } from "#reviews";
 
@@ -46,8 +46,23 @@ export const handlers: HandlerTable = {
       work.signal,
     );
   },
-  issue_comment: (deps, ev, work) => onIssueComment(deps, ev, work.signal),
+  issue_comment: async (deps, ev, work) => {
+    await onIssueComment(deps, ev, work.signal);
+    await onCommentCommand(deps, ev, work.signal);
+  },
   check_run: (deps, ev, work) => onCheckRun(deps, ev, work),
+  slack_ci_command: (deps, ev, work) =>
+    runCiCommand(
+      deps,
+      {
+        repo: ev.repo,
+        number: ev.number,
+        command: { kind: "run", name: ev.command },
+        requestedBy: ev.requestedBy,
+        ref: `slack:${ev.triggerId}`,
+      },
+      work.signal,
+    ),
   ignored: async (deps, ev) => {
     deps.logger.debug("unhandled event", { event: ev.event, action: ev.action, reason: ev.reason });
   },

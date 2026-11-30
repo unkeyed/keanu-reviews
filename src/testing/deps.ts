@@ -28,6 +28,7 @@ export function handlerDeps(
     shippedChannel: undefined,
     postPrComment: undefined,
     crossReview: undefined,
+    ciCommands: undefined,
     slackTeamId: "T123",
     quietArchive: undefined,
     embedImages: async () => [],
