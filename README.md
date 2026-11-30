@@ -254,8 +254,14 @@ events. A person starts one from a PR in either of two ways:
   `COLLABORATOR` can run one, never bots, and only a new comment counts, not an
   edit.
 - The `/keanu` Slack command in the PR's channel, such as `/keanu deploy`. The
-  Slack user must have linked GitHub with `/link-github`. See
-  [Slack app setup](#slack-app-setup).
+  Slack user must have linked GitHub with `/link-github`, and that login must
+  have write access to the repository. GitHub must report the login's
+  [repository permission](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user)
+  as `admin` or `write`, which covers the admin, maintain, and write roles and
+  custom roles built on them. Anyone else, including a login that is
+  not a collaborator, gets a refusal in the PR's channel. The check runs in the
+  queued job and needs only the App's mandatory **Metadata** read permission.
+  See [Slack app setup](#slack-app-setup).
 
 | Command | `event_type` | CI does |
 | --- | --- | --- |

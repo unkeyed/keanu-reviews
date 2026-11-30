@@ -10,6 +10,7 @@ import type {
   PullRequestSnapshot,
   PullRequestSnapshotFetcher,
   RepositoryDispatcher,
+  WriteAccessFetcher,
 } from "#github";
 import { Retry } from "#lib";
 import { type CiCommandOutcome, keys } from "#slack";
@@ -22,6 +23,7 @@ export interface CiCommands {
   repos: ReadonlySet<string>;
   dispatch: RepositoryDispatcher;
   fetchSnapshot: PullRequestSnapshotFetcher;
+  fetchWriteAccess: WriteAccessFetcher;
 }
 
 export interface CiCommandRequest {
@@ -30,6 +32,11 @@ export interface CiCommandRequest {
   command: CiCommandParse;
   /** GitHub login CI credits with the run. */
   requestedBy: string;
+  /**
+   * Where the command was typed. A PR comment's author was already checked by
+   * its author_association; a Slack user's linked login was not.
+   */
+  source: "comment" | "slack";
   /** Names one comment or slash-command invocation, so a redelivery dispatches once. */
   ref: string;
 }
@@ -63,6 +70,7 @@ export async function onCommentCommand(
       number: ev.number,
       command,
       requestedBy: comment.author.login,
+      source: "comment",
       ref: `github:${comment.id}`,
     },
     signal,
@@ -119,12 +127,17 @@ async function decide(
     return { outcome: { kind: "help", commands: ciCommandHelp() } };
   }
   const spec = CI_COMMANDS[request.command.name];
-  const { snapshot } = await ciCommands.fetchSnapshot(request.repo, request.number);
-  const reason = refusal(request.repo, snapshot);
-  if (reason) {
-    const usage = `${KEANU_SLASH_COMMAND} ${request.command.name}`;
+  const usage = `${KEANU_SLASH_COMMAND} ${request.command.name}`;
+  if (
+    request.source === "slack" &&
+    !(await ciCommands.fetchWriteAccess(request.repo, request.requestedBy))
+  ) {
+    const reason = `${request.requestedBy} doesn't have write access to ${request.repo}`;
     return { outcome: { kind: "refused", usage, reason } };
   }
+  const { snapshot } = await ciCommands.fetchSnapshot(request.repo, request.number);
+  const reason = refusal(request.repo, snapshot);
+  if (reason) return { outcome: { kind: "refused", usage, reason } };
   return {
     outcome: { kind: "sent", request: spec.request },
     dispatch: () =>

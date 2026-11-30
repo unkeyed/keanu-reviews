@@ -399,7 +399,8 @@ Off by default. When enabled, `/keanu deploy` or `/keanu bump-sdk` fires a
 `repository_dispatch` event on the PR's repository, and that repo's CI does the
 work. A person runs it as a PR comment (first line only, from an owner, member,
 or collaborator) or as the `/keanu` Slack command in the PR's channel (after
-`/link-github`). See [Optional GitHub writes](README.md#optional-github-writes)
+`/link-github`, and only when the linked GitHub login has write access to the
+repo). See [Optional GitHub writes](README.md#optional-github-writes)
 for the event types and payload.
 
 To enable:
@@ -458,6 +459,7 @@ Every Slack/GitHub API error is logged with actionable detail. Common ones:
 | Merge comment or cross-model review request fails with `403` | The App lacks write permission. Do Step 8.2 (grant Pull requests: Read & write, reinstall). |
 | CI command fails with `403` | The App lacks **Contents: Read & write**. Do Step 8.4 and reinstall. |
 | `/keanu` answers that CI commands aren't turned on | The PR's repo is missing from `CI_COMMAND_REPOS`. |
+| `/keanu` refuses with "doesn't have write access" | The Slack user's linked GitHub login lacks the admin, maintain, or write role on the repo. Grant it on GitHub, or check `/link-github` linked the right account. |
 | Cross-model review comment posts but Pullfrog never runs | Pullfrog ignores mentions from non-collaborators. Run `pullfrog config set mention.non-collaborators true --repo owner/repo` (Step 8.3). |
 | `failed to set channel topic` (warn) | Topic is best-effort; if it names a missing scope, add it and reinstall. Channel creation is unaffected. |
 | `/ready` returns not-ready | `DATABASE_URL` is wrong/unreachable, or migrations haven't run (`pnpm db:migrate`). |

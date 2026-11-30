@@ -59,6 +59,7 @@ export const handlers: HandlerTable = {
         number: ev.number,
         command: { kind: "run", name: ev.command },
         requestedBy: ev.requestedBy,
+        source: "slack",
         ref: `slack:${ev.triggerId}`,
       },
       work.signal,

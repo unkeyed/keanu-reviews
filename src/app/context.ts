@@ -15,6 +15,7 @@ import {
   createPullRequestSnapshotFetcher,
   createRepositoryDispatcher,
   createReviewApprovalFetcher,
+  createWriteAccessFetcher,
   octokitMintFn,
 } from "#github";
 import {
@@ -114,6 +115,7 @@ export function createContext(config: Config): AppContext {
             repos: config.CI_COMMAND_REPOS,
             dispatch: createRepositoryDispatcher(auth, installationId),
             fetchSnapshot,
+            fetchWriteAccess: createWriteAccessFetcher(auth, installationId),
           }
         : undefined,
     slackTeamId: teamId,

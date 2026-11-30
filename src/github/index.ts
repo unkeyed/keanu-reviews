@@ -21,6 +21,7 @@ export {
 } from "./pullRequestSnapshot.ts";
 export { createGithubAttachmentMirror, type ImageEmbedder } from "./attachments.ts";
 export type { PrForShaFetcher } from "./ci.ts";
+export { createWriteAccessFetcher, type WriteAccessFetcher } from "./collaborators.ts";
 export { createPrCommenter, type PrCommenter } from "./comments.ts";
 export {
   createRepositoryDispatcher,

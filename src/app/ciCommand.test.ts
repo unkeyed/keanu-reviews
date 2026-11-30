@@ -17,6 +17,8 @@ let dispatched: RepositoryDispatch[];
 let failNextDispatch: boolean;
 let headRepo: string | undefined;
 let prState: "open" | "closed";
+let writers: Set<string>;
+let failNextAccessRead: boolean;
 
 beforeEach(async () => {
   const t = await createTestDb();
@@ -27,6 +29,8 @@ beforeEach(async () => {
   failNextDispatch = false;
   headRepo = "Unkeyed/Unkey";
   prState = "open";
+  writers = new Set(["flo"]);
+  failNextAccessRead = false;
 });
 afterEach(() => close());
 
@@ -58,6 +62,13 @@ const ciCommands = (repos = ["unkeyed/unkey"]): CiCommands => ({
     dispatched.push(d);
   },
   fetchSnapshot: async () => ({ snapshot: snapshot(), remaining: 5000 }),
+  fetchWriteAccess: async (_, login) => {
+    if (failNextAccessRead) {
+      failNextAccessRead = false;
+      throw new Error("GitHub API returned HTTP 502");
+    }
+    return writers.has(login);
+  },
 });
 
 const live = new AbortController().signal;
@@ -230,14 +241,14 @@ describe("CI commands from a PR comment", () => {
 });
 
 describe("CI commands from Slack", () => {
-  const slashCommand = (triggerId: string) =>
+  const slashCommand = (triggerId: string, requestedBy = "flo") =>
     job(
       SLACK_CI_COMMAND_EVENT,
       slackCiCommandRaw({
         repo: "Unkeyed/Unkey",
         number: 8972,
         command: "bump-sdk",
-        requestedBy: "flo",
+        requestedBy,
         triggerId,
       }),
     );
@@ -256,5 +267,38 @@ describe("CI commands from Slack", () => {
       "flo asked CI to regenerate the dashboard SDK on this PR's branch",
       "flo asked CI to regenerate the dashboard SDK on this PR's branch",
     ]);
+  });
+
+  it.each([
+    ["can only read the repo", "reader"],
+    ["is not a collaborator", "stranger"],
+  ])("refuses a user who %s, without dispatching", async (_, login) => {
+    const dispatch = await withOpenPr();
+    await dispatch(slashCommand("trigger-1", login), live);
+
+    expect(dispatched).toEqual([]);
+    expect(replies()).toHaveLength(1);
+    expect(JSON.stringify(replies()[0]?.blocks)).toContain(
+      `${login} doesn't have write access to Unkeyed/Unkey`,
+    );
+  });
+
+  it("fails the job when GitHub can't answer the access check, and dispatches on the retry", async () => {
+    const dispatch = await withOpenPr();
+    failNextAccessRead = true;
+    await expect(dispatch(slashCommand("trigger-1"), live)).rejects.toThrow("HTTP 502");
+    expect(dispatched).toEqual([]);
+    expect(replies()).toEqual([]);
+
+    await dispatch(slashCommand("trigger-1"), live);
+    expect(dispatched).toHaveLength(1);
+    expect(replies()).toHaveLength(1);
+  });
+
+  it("does not check repository access for a PR comment", async () => {
+    writers = new Set();
+    const dispatch = await withOpenPr();
+    await dispatch(comment("/keanu deploy"), live);
+    expect(dispatched).toHaveLength(1);
   });
 });

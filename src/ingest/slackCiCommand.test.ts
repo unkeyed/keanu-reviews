@@ -41,6 +41,7 @@ const deps = () =>
       dispatch: async (d) => {
         dispatched.push(d);
       },
+      fetchWriteAccess: async () => true,
       fetchSnapshot: async () => ({
         snapshot: {
           repo: "unkeyed/unkey",

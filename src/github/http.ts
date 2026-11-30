@@ -8,6 +8,7 @@ export const GITHUB_ROUTES = [
   "GET /repos/{owner}/{repo}/pulls/{number}/reviews",
   "GET /repos/{owner}/{repo}/commits/{sha}/check-runs",
   "GET /repos/{owner}/{repo}/commits/{sha}/pulls",
+  "GET /repos/{owner}/{repo}/collaborators/{username}/permission",
   "GET /users/{login}",
   "POST /repos/{owner}/{repo}/issues/{number}/comments",
   "POST /repos/{owner}/{repo}/dispatches",
