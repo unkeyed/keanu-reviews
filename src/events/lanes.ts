@@ -1,4 +1,11 @@
-const PR_EVENTS = new Set(["pull_request", "pull_request_review", "pull_request_review_comment"]);
+import { SLACK_CI_COMMAND_EVENT } from "./schemas.ts";
+
+const PR_EVENTS = new Set([
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  SLACK_CI_COMMAND_EVENT,
+]);
 
 interface RawPrRefs {
   repository?: { full_name?: unknown };

@@ -45,6 +45,20 @@ export async function findByGithubId(
   return row;
 }
 
+/** The GitHub login linked to a Slack user, most recently linked first. */
+export async function findGithubLoginBySlackUser(
+  db: Db,
+  slackUserId: string,
+): Promise<string | undefined> {
+  const [row] = await db
+    .select({ githubLogin: identities.githubLogin })
+    .from(identities)
+    .where(eq(identities.slackUserId, slackUserId))
+    .orderBy(desc(identities.updatedAt))
+    .limit(1);
+  return row?.githubLogin;
+}
+
 export async function findSlackUsersByGithubLogins(
   db: Db,
   githubLogins: readonly string[],

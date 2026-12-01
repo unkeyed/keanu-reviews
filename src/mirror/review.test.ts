@@ -505,6 +505,7 @@ describe("onIssueComment (U6)", () => {
           requestedReviewers: [],
           state: "open" as const,
           merged: false,
+          headRepo: "unkey/api",
         },
         remaining: 4999,
       };

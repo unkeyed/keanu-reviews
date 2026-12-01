@@ -1,4 +1,5 @@
 export {
+  type CiCommandOutcome,
   type EffectKey,
   type EmbeddedImage,
   type Message,

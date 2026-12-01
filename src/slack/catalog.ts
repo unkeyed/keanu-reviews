@@ -177,6 +177,11 @@ export interface PrView {
   baseRef?: string | null;
 }
 
+export type CiCommandOutcome =
+  | { kind: "sent"; request: string }
+  | { kind: "refused"; usage: string; reason: string }
+  | { kind: "help"; commands: readonly { usage: string; summary: string }[] };
+
 export type Message =
   | { kind: "root"; pr: PrView }
   | { kind: "author_invite"; authorLogin: string; authorLabel: string }
@@ -209,7 +214,8 @@ export type Message =
     }
   | { kind: "review_request"; reviewerLogin: string; reviewerLabel?: string }
   | { kind: "reminder"; reviewer?: string; hours: number }
-  | { kind: "shipped"; pr: PrView; authorLabel: string };
+  | { kind: "shipped"; pr: PrView; authorLabel: string }
+  | { kind: "ci_command"; requester: string; outcome: CiCommandOutcome };
 
 export type LedgerKind =
   | "root"
@@ -220,7 +226,8 @@ export type LedgerKind =
   | "review"
   | "invite"
   | "reminder"
-  | "shipped";
+  | "shipped"
+  | "ci_command";
 
 export interface EffectKey {
   readonly prId: PrId;
@@ -268,6 +275,8 @@ export const keys = {
     ref: `${reviewerGithubId}:${generation}`,
   }),
   shipped: (prId: PrId): EffectKey => ({ prId, kind: "shipped", ref: "shipped" }),
+  /** `ref` names one comment or slash-command invocation, so each runs at most once. */
+  ciCommand: (prId: PrId, ref: string): EffectKey => ({ prId, kind: "ci_command", ref }),
 } as const;
 
 const section = (text: string): SlackBlock => ({ type: "section", text: { type: "mrkdwn", text } });
@@ -387,6 +396,45 @@ export function render(message: Message): RenderedMessage {
         blocks: [
           section(
             `🚢 *<${pr.url}|${label}> ${sanitizeMrkdwn(pr.title)}* has shipped — by ${sanitizeMrkdwn(message.authorLabel)}`,
+          ),
+        ],
+      };
+    }
+    case "ci_command":
+      return renderCiCommand(message.requester, message.outcome);
+  }
+}
+
+function renderCiCommand(requester: string, outcome: CiCommandOutcome): RenderedMessage {
+  const who = sanitizeMrkdwn(requester);
+  switch (outcome.kind) {
+    case "sent":
+      return {
+        text: `${who} asked CI to ${sanitizeMrkdwn(outcome.request)}`,
+        blocks: [
+          section(
+            `🚀 ${who} asked CI to ${sanitizeMrkdwn(outcome.request)}. CI posts the result on the PR.`,
+          ),
+        ],
+      };
+    case "refused":
+      return {
+        text: `${sanitizeMrkdwn(outcome.usage)} was not sent to CI`,
+        blocks: [
+          section(
+            `🚫 \`${sanitizeInlineCode(outcome.usage)}\` from ${who} was not sent to CI because ${sanitizeMrkdwn(outcome.reason)}.`,
+          ),
+        ],
+      };
+    case "help": {
+      const lines = outcome.commands.map(
+        (c) => `• \`${sanitizeInlineCode(c.usage)}\` ${sanitizeMrkdwn(c.summary)}`,
+      );
+      return {
+        text: "Keanu doesn't know that command",
+        blocks: [
+          section(
+            `❓ ${who} ran a command Keanu doesn't know. Try one of these.\n${lines.join("\n")}`,
           ),
         ],
       };

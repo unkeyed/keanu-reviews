@@ -9,7 +9,12 @@ import {
   rateLimitOf,
 } from "./http.ts";
 
-export type PullRequestSnapshot = PrSnapshot & { state: "open" | "closed"; merged: boolean };
+export type PullRequestSnapshot = PrSnapshot & {
+  state: "open" | "closed";
+  merged: boolean;
+  /** `owner/repo` the head branch lives in; undefined once a fork is deleted. */
+  headRepo: string | undefined;
+};
 
 export interface PullRequestSnapshotFetch {
   snapshot: PullRequestSnapshot | undefined;
@@ -45,7 +50,7 @@ function parseSnapshot(
     html_url?: unknown;
     updated_at?: unknown;
     user?: { id?: unknown; login?: unknown; type?: unknown };
-    head?: { sha?: unknown; ref?: unknown };
+    head?: { sha?: unknown; ref?: unknown; repo?: { full_name?: unknown } | null };
     base?: { ref?: unknown };
   };
   if (!Number.isInteger(pr.id) || pr.number !== expectedNumber) throw invalidResponse(path);
@@ -75,6 +80,7 @@ function parseSnapshot(
     requestedReviewers: [],
     state: pr.state,
     merged: pr.merged,
+    headRepo: typeof pr.head.repo?.full_name === "string" ? pr.head.repo.full_name : undefined,
   };
 }
 

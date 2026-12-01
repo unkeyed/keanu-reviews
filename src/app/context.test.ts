@@ -111,6 +111,7 @@ describe("createContext", () => {
         shippedChannel: undefined,
         postPrComment: undefined,
         crossReview: undefined,
+        ciCommands: undefined,
         quietArchive: undefined,
         authorPoster: undefined,
         threadComments: true,
@@ -151,6 +152,16 @@ describe("createContext", () => {
       expect(ctx.deps.postPrComment).toBeUndefined();
       expect(ctx.deps.crossReview?.repos).toEqual(new Set(["unkeyed/unkey"]));
       expect(ctx.deps.crossReview?.postPrComment).toBeTypeOf("function");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("turns on CI commands for the listed repos", async () => {
+    const ctx = createContext(loadConfig({ ...TEST_ENV, CI_COMMAND_REPOS: "Unkeyed/Unkey" }));
+    try {
+      expect(ctx.deps.ciCommands?.repos).toEqual(new Set(["unkeyed/unkey"]));
+      expect(ctx.deps.ciCommands?.dispatch).toBeTypeOf("function");
     } finally {
       await ctx.close();
     }

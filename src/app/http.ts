@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { createDbReadyCheck } from "#db";
-import { createGithubWebhookRoute } from "#ingest";
+import { createGithubWebhookRoute, createSlackCiCommandRoute } from "#ingest";
 import type { AppContext } from "./context.ts";
 import { createHealthRoutes } from "./health.ts";
 
@@ -15,6 +15,17 @@ export function createHttpApp(ctx: AppContext, nudge: () => void): Hono {
       logger,
       webhookSecret: config.GITHUB_WEBHOOK_SECRET,
       allowedInstallationIds: [config.GITHUB_INSTALLATION_ID],
+      nudge,
+    }),
+  );
+  app.route(
+    "/",
+    createSlackCiCommandRoute({
+      db,
+      logger,
+      signingSecret: config.SLACK_SIGNING_SECRET,
+      slackTeamId: config.SLACK_TEAM_ID,
+      repos: config.CI_COMMAND_REPOS,
       nudge,
     }),
   );

@@ -175,6 +175,15 @@ describe("loadConfig", () => {
     },
   );
 
+  it("parses CI_COMMAND_REPOS into lowercase owner/repo names (default off)", () => {
+    expect([...loadConfig(validEnv()).CI_COMMAND_REPOS]).toEqual([]);
+    const cfg = loadConfig({ ...validEnv(), CI_COMMAND_REPOS: " Unkeyed/Unkey ," });
+    expect([...cfg.CI_COMMAND_REPOS]).toEqual(["unkeyed/unkey"]);
+    expect(() => loadConfig({ ...validEnv(), CI_COMMAND_REPOS: "unkey" })).toThrowError(
+      /CI_COMMAND_REPOS/,
+    );
+  });
+
   it.each(["workspace-name", "E123", "T-123"])("rejects an invalid SLACK_TEAM_ID: %s", (teamId) => {
     const env = validEnv();
     env.SLACK_TEAM_ID = teamId;

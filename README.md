@@ -10,9 +10,9 @@ Slack.
 
 The bot **only ever writes to Slack** and makes **read-only** GitHub calls
 (REST + OAuth). Nothing typed in Slack is written back to GitHub — the PR stays
-the single source of truth. The optional exceptions are a merge comment and a
-cross-model Pullfrog review request (see
-[Optional GitHub writes](#optional-github-writes)). Both are off by default.
+the single source of truth. The optional exceptions are a merge comment, a
+cross-model Pullfrog review request, and CI commands (see
+[Optional GitHub writes](#optional-github-writes)). All three are off by default.
 
 - [Features](#features)
 - [How it works](#how-it-works)
@@ -63,6 +63,10 @@ cross-model Pullfrog review request (see
 - **Cross-model Pullfrog review (optional).** Asks Pullfrog to review each new
   PR on a different model family than the agent that wrote it, so a model never
   grades its own work.
+- **CI commands (optional).** `/keanu deploy` and `/keanu bump-sdk`, typed as a
+  PR comment or in the PR's Slack channel, start a CI run for that PR: a Vercel
+  preview of the apps it changes, or a regenerated dashboard SDK pushed to its
+  branch. This is how a draft PR, which CI otherwise skips, gets a preview.
 - **Quiet archiving (optional).** With per-user Slack OAuth, the bot archives
   channels **silently** — no "archived the channel" notifications — by having
   participants leave on their own token first (the way Axolo does it).
@@ -95,7 +99,8 @@ GitHub App webhook  ──►  /webhooks/github  ──►  jobs table  ──�
   at a time, in arrival order. The queue holds a PR's next job back until its
   current one finishes, so a burst on one PR never fills the worker's slots.
 - **One-way boundary.** The bot reads GitHub and writes Slack. It never mutates
-  GitHub except the opt-in merge comment and cross-model review request.
+  GitHub except the opt-in merge comment, cross-model review request, and CI
+  command dispatch.
 
 ## Requirements
 
@@ -160,6 +165,7 @@ managed host, from its secret store) and are **never written to logs**. See
 | `SLACK_SHIPPED_CHANNEL` | _(off)_ | Channel ID or name that gets a "shipped" note on merge. |
 | `GITHUB_COMMENT_ON_MERGE` | `false` | Opt-in: post the Slack channel URL on the merged PR (a [GitHub write](#optional-github-writes)). |
 | `PULLFROG_CROSS_REVIEW_REPOS` | _(off)_ | Comma-separated `owner/repo` list (case-insensitive) where each new PR gets a Pullfrog review on a different model family (a [GitHub write](#optional-github-writes)). |
+| `CI_COMMAND_REPOS` | _(off)_ | Comma-separated `owner/repo` list (case-insensitive) whose CI runs `/keanu` commands (a [GitHub write](#optional-github-writes)). |
 | `THREAD_COMMENTS` | `true` | Thread a review-comment reply under the original comment's Slack message (`false` keeps all comments flat). |
 | `ALLOWED_BOTS` | _(none)_ | Comma-separated bot logins to mirror (e.g. `pullfrog`). |
 | `WORKER_CONCURRENCY` | `4` | Jobs the worker runs at once. Jobs for the same PR always run one at a time. |
@@ -198,10 +204,12 @@ exactly `${PUBLIC_URL}/oauth/github/callback`.
 
 ### Optional GitHub writes
 
-Two opt-in features comment on PRs. They are the only exceptions to the one-way
-boundary, and both are **off by default**. Either one needs the **Pull requests**
-permission changed to **Read & write** and the App reinstalled. Without it, the
-comment POST returns `403`.
+Three opt-in features write to GitHub. They are the only exceptions to the
+one-way boundary, and all are **off by default**. The merge comment and the
+cross-model review comment on PRs, so either one needs the **Pull requests**
+permission changed to **Read & write** and the App reinstalled. CI commands
+need **Contents: Read & write** instead. Without the permission, the POST
+returns `403`.
 
 **Merge comment.** `GITHUB_COMMENT_ON_MERGE=true` makes the bot post the Slack
 channel URL as a comment on each merged PR.
@@ -237,6 +245,38 @@ repo, or the comment starts no run:
 pullfrog config set mention.non-collaborators true --repo owner/repo
 ```
 
+**CI commands.** `CI_COMMAND_REPOS` lists the repos whose CI listens for
+Keanu's [`repository_dispatch`](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event)
+events. A person starts one from a PR in either of two ways:
+
+- A PR conversation comment whose first line is the command, such as
+  `/keanu deploy`. Only commenters GitHub reports as `OWNER`, `MEMBER`, or
+  `COLLABORATOR` can run one, never bots, and only a new comment counts, not an
+  edit.
+- The `/keanu` Slack command in the PR's channel, such as `/keanu deploy`. The
+  Slack user must have linked GitHub with `/link-github`, and that login must
+  have write access to the repository. GitHub must report the login's
+  [repository permission](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user)
+  as `admin` or `write`, which covers the admin, maintain, and write roles and
+  custom roles built on them. Anyone else, including a login that is
+  not a collaborator, gets a refusal in the PR's channel. The check runs in the
+  queued job and needs only the App's mandatory **Metadata** read permission.
+  See [Slack app setup](#slack-app-setup).
+
+| Command | `event_type` | CI does |
+| --- | --- | --- |
+| `/keanu deploy` | `keanu.deploy-preview` | Deploys a Vercel preview of the apps the PR changes. |
+| `/keanu bump-sdk` | `keanu.bump-sdk` | Regenerates the dashboard SDK and pushes a commit to the PR's branch. |
+
+The dispatch goes to the PR's repository with
+`client_payload: { "pr": <number>, "requested_by": "<GitHub login>" }`, and CI
+posts its results on the PR. The bot acknowledges each command in the PR's
+Slack channel. It refuses a PR from a fork or a closed PR, and answers an
+unknown command with the list above. Each comment or Slack invocation
+dispatches at most once, even when GitHub redelivers the webhook. If the
+dispatch succeeds but the acknowledgement fails to post, the retry dispatches
+again, since a lost request is worse than a rare duplicate.
+
 ## Slack app setup
 
 ### Bot token scopes
@@ -257,6 +297,10 @@ equivalents if you later use private channels).
 
 Register the slash command **`/link-github`** with request URL
 `${PUBLIC_URL}/slack/commands`, and set `SLACK_TEAM_ID` to your `T…` workspace ID.
+
+For [CI commands](#optional-github-writes), also register **`/keanu`** with
+request URL `${PUBLIC_URL}/slack/keanu`. It needs no new scope, because the
+bot already posts in PR channels.
 
 > **After changing scopes you must reinstall the app**, or Slack keeps issuing the
 > old token without the new scope (`missing_scope` errors).
@@ -458,7 +502,7 @@ src/
   mirror/            comments and reviews mirrored into the PR channel as their author
   reviews/           review-request alerts, check runs, the reminder scan
   queue/             durable job queue and the worker
-  ingest/            GitHub webhook route
+  ingest/            GitHub webhook and /keanu Slack command routes
   app/               the service context, HTTP app, background loops, event → handler table
   admin/             operator CLIs (identity import, job replay, reconcile)
   index.ts           entry point: config, context, server, loops, shutdown

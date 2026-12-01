@@ -2,6 +2,7 @@ export { type ImportRow, importIdentities } from "./link.ts";
 export { displayName, profileOrNone, resolveSlackUser } from "./resolve.ts";
 export {
   deleteSlackUserToken,
+  findGithubLoginBySlackUser,
   findSlackUsersByGithubLogins,
   getSlackUserTokenRow,
   getSlackUserTokenRows,

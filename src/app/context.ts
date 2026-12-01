@@ -13,7 +13,9 @@ import {
   createPrForShaFetcher,
   createPullRequestFetcher,
   createPullRequestSnapshotFetcher,
+  createRepositoryDispatcher,
   createReviewApprovalFetcher,
+  createWriteAccessFetcher,
   octokitMintFn,
 } from "#github";
 import {
@@ -80,6 +82,7 @@ export function createContext(config: Config): AppContext {
   });
   const { db, close } = createDb(config.DATABASE_URL);
   const postPrComment = createPrCommenter(auth, installationId);
+  const fetchSnapshot = createPullRequestSnapshotFetcher(auth, installationId);
   const userTokens =
     slackOAuth && userTokenAccess({ db, slack, logger, teamId, cipher: slackOAuth.cipher });
 
@@ -106,13 +109,22 @@ export function createContext(config: Config): AppContext {
       config.PULLFROG_CROSS_REVIEW_REPOS.size > 0
         ? { repos: config.PULLFROG_CROSS_REVIEW_REPOS, postPrComment }
         : undefined,
+    ciCommands:
+      config.CI_COMMAND_REPOS.size > 0
+        ? {
+            repos: config.CI_COMMAND_REPOS,
+            dispatch: createRepositoryDispatcher(auth, installationId),
+            fetchSnapshot,
+            fetchWriteAccess: createWriteAccessFetcher(auth, installationId),
+          }
+        : undefined,
     slackTeamId: teamId,
     embedImages: attachments.embedImages,
     quietArchive: userTokens?.quietArchive,
     authorPoster: userTokens?.authorPoster,
     allowedBots: config.ALLOWED_BOTS,
     threadComments: config.THREAD_COMMENTS,
-    fetchSnapshot: createPullRequestSnapshotFetcher(auth, installationId),
+    fetchSnapshot,
   };
 
   const githubOauthCallbackUrl = `${config.PUBLIC_URL}/oauth/github/callback`;

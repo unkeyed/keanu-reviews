@@ -15,6 +15,7 @@ import {
   slackChannelUrl,
 } from "#slack";
 import { prChannel } from "./channel.ts";
+import type { CiCommands } from "./ciCommand.ts";
 import type { CrossReview } from "./crossReview.ts";
 import { type ChannelStep, type ConvergeCause, causeClaim, planChannel } from "./plan.ts";
 import { notifyShipped } from "./shipped.ts";
@@ -36,6 +37,7 @@ export interface PrDeps {
   shippedChannel: string | undefined;
   postPrComment: PrCommenter | undefined;
   crossReview: CrossReview | undefined;
+  ciCommands: CiCommands | undefined;
   slackTeamId: string;
   quietArchive: ((channelId: string) => Promise<void>) | undefined;
 }

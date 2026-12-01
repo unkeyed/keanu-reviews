@@ -8,8 +8,10 @@ export const GITHUB_ROUTES = [
   "GET /repos/{owner}/{repo}/pulls/{number}/reviews",
   "GET /repos/{owner}/{repo}/commits/{sha}/check-runs",
   "GET /repos/{owner}/{repo}/commits/{sha}/pulls",
+  "GET /repos/{owner}/{repo}/collaborators/{username}/permission",
   "GET /users/{login}",
   "POST /repos/{owner}/{repo}/issues/{number}/comments",
+  "POST /repos/{owner}/{repo}/dispatches",
   "POST /app/installations/{installation_id}/access_tokens",
   "GET /user",
   "GET https://github.com/login/oauth/authorize",
@@ -203,7 +205,7 @@ export async function githubPostJson(
   if (!response.ok) {
     const hint =
       response.status === 403
-        ? " (the GitHub App likely lacks write permission — grant Pull requests / Issues write and reinstall)"
+        ? " (the GitHub App likely lacks the write permission this feature needs; see the README's Optional GitHub writes and reinstall)"
         : "";
     throw new GithubApiError(`GitHub API returned HTTP ${response.status}${hint}`, {
       kind: "http",

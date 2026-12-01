@@ -35,6 +35,25 @@ const PublicUrlSchema = z
   })
   .transform((value) => new URL(value).origin);
 
+const RepoListSchema = z
+  .string()
+  .default("")
+  .transform((value, ctx) => {
+    const repos = new Set<string>();
+    for (const raw of value.split(",")) {
+      const repo = raw.trim().toLowerCase();
+      if (!repo) continue;
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `"${raw.trim()}" is not an owner/repo name`,
+        });
+      }
+      repos.add(repo);
+    }
+    return repos as ReadonlySet<string>;
+  });
+
 export const ConfigSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -81,8 +100,8 @@ export const ConfigSchema = z
         }
       }, "SLACK_USER_TOKEN_ENC_KEY must decode to 32 bytes (hex, base64, or base64url)"),
     // Opt-in: post the Slack channel URL as a comment on the PR when it merges.
-    // OFF by default. This and PULLFROG_CROSS_REVIEW_REPOS are the only GitHub
-    // writes; either one requires granting the GitHub App write permission.
+    // OFF by default. This, PULLFROG_CROSS_REVIEW_REPOS, and CI_COMMAND_REPOS are
+    // the only GitHub writes; each one requires granting the GitHub App write permission.
     GITHUB_COMMENT_ON_MERGE: z
       .enum(["true", "false"])
       .default("false")
@@ -91,24 +110,11 @@ export const ConfigSchema = z
     // or leaves draft in one of these repos, the bot comments `@pullfrog review`
     // with a model flag from a different family than the agent the PR body
     // names. Pullfrog must be installed on each repo. Unset turns it off.
-    PULLFROG_CROSS_REVIEW_REPOS: z
-      .string()
-      .default("")
-      .transform((value, ctx) => {
-        const repos = new Set<string>();
-        for (const raw of value.split(",")) {
-          const repo = raw.trim().toLowerCase();
-          if (!repo) continue;
-          if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              message: `"${raw.trim()}" is not an owner/repo name`,
-            });
-          }
-          repos.add(repo);
-        }
-        return repos as ReadonlySet<string>;
-      }),
+    PULLFROG_CROSS_REVIEW_REPOS: RepoListSchema,
+    // Opt-in: comma-separated owner/repo list whose CI listens for Keanu's
+    // repository_dispatch events. A `/keanu` command in a PR comment or PR
+    // channel fires one. Needs the GitHub App's Contents: write. Unset turns it off.
+    CI_COMMAND_REPOS: RepoListSchema,
     // Optional channel that receives a "shipped" announcement when a PR is merged.
     // Accepts a channel ID (e.g. C0123ABC) or a name (e.g. shipped / #shipped).
     // Unset disables the feature.
