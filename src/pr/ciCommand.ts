@@ -32,10 +32,6 @@ export interface CiCommandRequest {
   command: CiCommandParse;
   /** GitHub login CI credits with the run. */
   requestedBy: string;
-  /**
-   * Where the command was typed. A PR comment's author was already checked by
-   * its author_association; a Slack user's linked login was not.
-   */
   source: "comment" | "slack";
   /** Names one comment or slash-command invocation, so a redelivery dispatches once. */
   ref: string;
@@ -128,10 +124,7 @@ async function decide(
   }
   const spec = CI_COMMANDS[request.command.name];
   const usage = `${KEANU_SLASH_COMMAND} ${request.command.name}`;
-  if (
-    request.source === "slack" &&
-    !(await ciCommands.fetchWriteAccess(request.repo, request.requestedBy))
-  ) {
+  if (!(await ciCommands.fetchWriteAccess(request.repo, request.requestedBy))) {
     const reason = `${request.requestedBy} doesn't have write access to ${request.repo}`;
     return { outcome: { kind: "refused", usage, reason } };
   }

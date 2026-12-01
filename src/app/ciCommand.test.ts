@@ -165,6 +165,32 @@ describe("CI commands from a PR comment", () => {
     expect(dispatched).toHaveLength(1);
   });
 
+  it.each(["MEMBER", "COLLABORATOR"])(
+    "refuses commands from a read-only %s",
+    async (association) => {
+      writers.clear();
+      const dispatch = await withOpenPr();
+      await dispatch(comment("/keanu bump-sdk", { association }), live);
+
+      expect(dispatched).toEqual([]);
+      expect(JSON.stringify(replies()[0]?.blocks)).toContain(
+        "flo doesn't have write access to Unkeyed/Unkey",
+      );
+    },
+  );
+
+  it("retries a comment access-check failure without dispatching prematurely", async () => {
+    const dispatch = await withOpenPr();
+    failNextAccessRead = true;
+    await expect(dispatch(comment("/keanu bump-sdk"), live)).rejects.toThrow("HTTP 502");
+    expect(dispatched).toEqual([]);
+    expect(replies()).toEqual([]);
+
+    await dispatch(comment("/keanu bump-sdk"), live);
+    expect(dispatched).toHaveLength(1);
+    expect(replies()).toHaveLength(1);
+  });
+
   it.each([
     ["a contributor", { association: "CONTRIBUTOR" }],
     ["a stranger", { association: "NONE" }],
@@ -293,12 +319,5 @@ describe("CI commands from Slack", () => {
     await dispatch(slashCommand("trigger-1"), live);
     expect(dispatched).toHaveLength(1);
     expect(replies()).toHaveLength(1);
-  });
-
-  it("does not check repository access for a PR comment", async () => {
-    writers = new Set();
-    const dispatch = await withOpenPr();
-    await dispatch(comment("/keanu deploy"), live);
-    expect(dispatched).toHaveLength(1);
   });
 });
