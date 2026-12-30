@@ -99,7 +99,7 @@ GitHub App webhook  ──►  /webhooks/github  ──►  jobs table  ──�
 
 ## Requirements
 
-- **Node.js 22+** (developed on Node 24) and **pnpm 10** (pinned in `package.json`).
+- **Node.js 22+** (developed on Node 24) and **pnpm 10** (`npm i -g pnpm@10.34.10`, pinned in `package.json`).
 - A **PostgreSQL** database (any Postgres works; the reference deployment uses a
   managed Postgres).
 - A **GitHub App** installed on the org/repos you want mirrored.
@@ -435,6 +435,7 @@ The service repairs these states without an operator:
 | `pnpm dev` | Run locally with reload. |
 | `pnpm typecheck` | TypeScript check (`tsc --noEmit`). |
 | `pnpm test` | Run the Vitest suite. |
+| `pnpm test:quick` | Run tests that don't directly import the database fixture or PGlite. |
 | `pnpm lint` | Biome lint + format check. |
 | `pnpm format` | Biome format (write). |
 | `pnpm db:generate` / `db:migrate` / `db:push` | Drizzle schema tooling. |
@@ -444,6 +445,10 @@ The service repairs these states without an operator:
 Tests run fully offline against an in-memory Postgres (PGlite) and a fake Slack
 client, so no live credentials are needed. `src/integration.test.ts` exercises the
 full webhook → worker → Slack wiring end to end.
+
+Use `pnpm test:quick` for feedback while editing. It skips database-backed
+files, including integration and worker tests. Run `pnpm test` before handing
+off a change. CI always runs the full suite.
 
 **Project layout:**
 

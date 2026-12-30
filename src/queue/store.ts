@@ -12,10 +12,7 @@ export interface JobInput {
   raw: unknown;
 }
 
-export async function enqueueDeliveryJob(
-  db: Db,
-  input: JobInput,
-): Promise<{ isNew: true; job: JobRow } | { isNew: false }> {
+export async function enqueueDeliveryJob(db: Db, input: JobInput): Promise<{ isNew: boolean }> {
   const marker = db
     .$with("marker")
     .as(
@@ -25,7 +22,7 @@ export async function enqueueDeliveryJob(
         .onConflictDoNothing({ target: processedDeliveries.deliveryId })
         .returning({ deliveryId: processedDeliveries.deliveryId }),
     );
-  const [job] = await db
+  const [inserted] = await db
     .with(marker)
     .insert(jobs)
     .select((qb) =>
@@ -45,8 +42,8 @@ export async function enqueueDeliveryJob(
         })
         .from(marker),
     )
-    .returning();
-  return job ? { isNew: true, job: job as JobRow } : { isNew: false };
+    .returning({ id: jobs.id });
+  return { isNew: inserted !== undefined };
 }
 
 const running = alias(jobs, "running");

@@ -4,7 +4,7 @@ import type { Logger } from "#lib";
 import { scheduleReminder } from "#reminders";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import type { InstallationAuth } from "../github/auth.ts";
 import { GithubApiError } from "../github/http.ts";
 import {
@@ -22,20 +22,18 @@ import { claimPullRequestLifecycle, findByRepoNumber, prId } from "./store.ts";
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 let events: { level: string; msg: string; fields?: Record<string, unknown> }[];
 
+useTestDb((database) => {
+  db = database;
+});
 beforeEach(async () => {
-  const testDb = await createTestDb();
-  db = testDb.db;
-  close = () => testDb.client.close();
   slack = new FakeSlackGateway();
   events = [];
 });
 
 afterEach(async () => {
   vi.useRealTimers();
-  await close();
 });
 
 function logger(): Logger {
@@ -332,6 +330,33 @@ describe("closed pull request reconciliation", () => {
 
     expect(result.reArchived).toBe(0);
     expect(slack.channel("C1")?.archived).toBe(true);
+  });
+
+  it("summarizes open PRs and logs missing PRs individually", async () => {
+    const deps = handler();
+    await openPr(1, 101, deps);
+    await openPr(2, 102, deps);
+    await openPr(3, 103, deps);
+    const run = createClosedPullRequestReconciliation(deps, async (_, number) => ({
+      snapshot: number === 3 ? undefined : snapshot(number, 100 + number, { state: "open" }),
+    }));
+
+    events.length = 0;
+    const summary = await run();
+    expect(summary.skipped).toBe(3);
+    expect(summary).not.toHaveProperty("stillOpen");
+    expect(events).toEqual([
+      {
+        level: "info",
+        msg: "pull request reconciliation skipped; GitHub PR not found",
+        fields: expect.objectContaining({ number: 3 }),
+      },
+      {
+        level: "info",
+        msg: "pull request reconciliation finished",
+        fields: { ...summary, stillOpen: 2 },
+      },
+    ]);
   });
 
   it("leaves a pull request GitHub still reports as open", async () => {

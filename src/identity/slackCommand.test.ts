@@ -1,9 +1,9 @@
 import { createHmac } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { githubLinkConfirmations } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { verifyOAuthState } from "../github/oauth.ts";
 import { createSlackCommandRoute } from "./slackCommand.ts";
 import { createGithubLinkConfirmation, findByGithubId } from "./store.ts";
@@ -18,15 +18,10 @@ const sign = (body: string): string =>
   `v0=${createHmac("sha256", SIGNING_SECRET).update(`v0:${TS}:${body}`, "utf8").digest("hex")}`;
 
 let db: Db;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const testDb = await createTestDb();
-  db = testDb.db;
-  close = () => testDb.client.close();
+useTestDb((database) => {
+  db = database;
 });
-
-afterEach(() => close());
 
 function createApp(overrides: Partial<Parameters<typeof createSlackCommandRoute>[0]> = {}) {
   return createSlackCommandRoute({
