@@ -5,7 +5,7 @@ import type { JobRow } from "#db";
 import { Permanent, Retry, createLogger, leaseWaitMs } from "#lib";
 import type { Db } from "../db/client.ts";
 import { jobs, pullRequests } from "../db/schema.ts";
-import { useTestDb } from "../db/testDb.ts";
+import { createTestDb, useTestDb } from "../db/testDb.ts";
 import { createGithubEmailFetcher } from "../github/users.ts";
 import { applyPullRequestSource, claimPullRequestLifecycle, prId } from "../pr/store.ts";
 import { keys } from "../slack/catalog.ts";
@@ -733,5 +733,75 @@ describe("worker loop", () => {
     expect(Date.now() - nudgedAt).toBeLessThan(900);
     await loop.stop();
     expect((await row("nudged"))?.status).toBe("done");
+  });
+});
+
+describe("two processes claiming jobs of one PR at the same instant", () => {
+  const payload = { repository: { full_name: "unkey/api" }, pull_request: { number: 1 } };
+
+  /**
+   * PGlite has one connection, so a row policy stands in for the other process's row lock:
+   * `for update` passes over "first", while a plain read still shows it as pending.
+   */
+  const whileFirstIsLocked = async () => {
+    const own = await createTestDb();
+    for (const id of ["first", "second"]) {
+      await enqueueTestJob(own.db, {
+        deliveryId: id,
+        event: "pull_request",
+        action: "edited",
+        raw: payload,
+      });
+    }
+    await own.client.exec(`
+      update jobs set available_at = now() - interval '1 minute' where id = 'first';
+      create role app;
+      grant all on all tables in schema public to app;
+      alter table jobs enable row level security;
+      create policy visible on jobs for select using (true);
+      create policy not_locked on jobs for update using (id <> 'first');
+      set role app;`);
+    return own;
+  };
+  const stored = async (own: { db: Db }, id: string) =>
+    (await own.db.select().from(jobs).where(eq(jobs.id, id)))[0];
+
+  it("hands back a job that overtook an earlier one of its PR", async () => {
+    const own = await whileFirstIsLocked();
+    // By the time the job is back, the other process's claim is committed and visible.
+    await own.client.exec(`
+      reset role;
+      create function commit_first() returns trigger language plpgsql security definer as $$
+      begin
+        update jobs set status = 'processing', claimed_at = now(), attempts = 1 where id = 'first';
+        return null;
+      end $$;
+      create trigger other_process after update on jobs for each row
+        when (new.id = 'second' and new.status = 'pending') execute function commit_first();
+      set role app;`);
+    const ran: string[] = [];
+    const worker = createWorker(own.db, quiet(), async (job) => {
+      ran.push(job.id);
+    });
+
+    expect(await tick(worker)).toBe(false);
+
+    expect(ran).toEqual([]);
+    expect(await stored(own, "second")).toMatchObject({ status: "pending", attempts: 0 });
+    await own.client.close();
+  });
+
+  it("runs the job after a few tries if the earlier one stays locked", async () => {
+    const own = await whileFirstIsLocked();
+    const ran: string[] = [];
+    const worker = createWorker(own.db, quiet(), async (job) => {
+      ran.push(job.id);
+    });
+
+    expect(await tick(worker)).toBe(true);
+
+    expect(ran).toEqual(["second"]);
+    expect(await stored(own, "second")).toMatchObject({ status: "done", attempts: 1 });
+    await own.client.close();
   });
 });

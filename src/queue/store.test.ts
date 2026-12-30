@@ -214,7 +214,7 @@ describe("claimNextJob", () => {
     const job = claimed(await claimNextJob(db));
 
     expect(job).toMatchObject({ id: "job", status: "processing", attempts: 1, claimedAt: now });
-    expect(job).toEqual({ ...(await row("job")), needsChannel: false });
+    expect(job).toEqual({ ...(await row("job")), needsChannel: false, overtook: false });
   });
 
   it("orders a lease-expired job among pending ones by its available_at", async () => {
