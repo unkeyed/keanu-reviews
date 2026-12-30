@@ -79,14 +79,22 @@ const noneNeedsChannel = sql`not exists (
 )`;
 
 /**
+ * A delivery is saved with both times equal, on the database's clock. It is due at once, even
+ * when that clock is ahead of ours. A delay replaces `available_at`, and a retry's is on our clock.
+ */
+const neverDelayed = eq(jobs.availableAt, jobs.createdAt);
+
+/**
  * Another process was claiming an earlier job of the same PR at this very moment: its row was
  * locked, so this claim passed over it, and this snapshot does not show it as running yet. Any
- * other claim would have taken that job first, as it touches no PR that this one does not.
+ * other claim would have taken that job first, as it is due and touches no PR that this one does not.
  * Names are spelled out because drizzle drops the table from columns in `returning`.
  */
-const claimOvertook = sql<boolean>`exists (
+const claimOvertook = (now: Date) => sql<boolean>`exists (
   select 1 from jobs as earlier
-  where earlier.status in ('pending', 'processing')
+  where (earlier.status = 'processing' or (earlier.status = 'pending' and
+      (earlier.available_at = earlier.created_at
+        or earlier.available_at <= ${now.toISOString()}::timestamptz)))
     and earlier.lanes && jobs.lanes and earlier.lanes <@ jobs.lanes
     and (earlier.available_at, earlier.created_at, earlier.id)
       < (jobs.available_at, jobs.created_at, jobs.id)
@@ -121,7 +129,7 @@ export async function claimNextJob(
     .where(
       and(
         or(
-          and(eq(jobs.status, "pending"), lte(jobs.availableAt, now)),
+          and(eq(jobs.status, "pending"), or(neverDelayed, lte(jobs.availableAt, now))),
           and(
             eq(jobs.status, "processing"),
             or(isNull(jobs.claimedAt), lte(jobs.claimedAt, leaseExpiredAt)),
@@ -141,7 +149,7 @@ export async function claimNextJob(
     .returning({
       ...getTableColumns(jobs),
       needsChannel: claimNeedsChannel,
-      overtook: claimOvertook,
+      overtook: claimOvertook(now),
     });
   return claimed as ClaimedJob | undefined;
 }
