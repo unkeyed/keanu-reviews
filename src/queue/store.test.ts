@@ -1,9 +1,7 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Db, type JobRow, createDb, jobs, processedDeliveries } from "#db";
-import { createTestDb } from "../db/testDb.ts";
+import { createTestDb, migrationFiles, migrationStatements } from "../db/testDb.ts";
 import { enqueueTestJob } from "../testing/queue.ts";
 import {
   LEASE_MS,
@@ -351,16 +349,9 @@ describe.skipIf(!PG_URL)("claimNextJob on Postgres", () => {
   it("skips a job another worker's transaction holds, then claims it once released", async () => {
     const pg = createDb(PG_URL as string);
     try {
-      const migrations = fileURLToPath(new URL("../db/migrations", import.meta.url));
       await pg.db.execute(sql.raw("drop schema public cascade; create schema public"));
-      for (const file of readdirSync(migrations)
-        .filter((f) => f.endsWith(".sql"))
-        .sort()) {
-        for (const stmt of readFileSync(`${migrations}/${file}`, "utf8").split(
-          "--> statement-breakpoint",
-        )) {
-          if (stmt.trim()) await pg.db.execute(sql.raw(stmt));
-        }
+      for (const file of migrationFiles()) {
+        for (const statement of migrationStatements(file)) await pg.db.execute(sql.raw(statement));
       }
       await enqueueInto(pg.db, "held");
       await enqueueInto(pg.db, "free");

@@ -78,14 +78,9 @@ function literals(file: string): string[] {
 }
 
 function valueImports(file: string): string[] {
-  const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
-  return source.statements.flatMap((s) =>
-    ts.isImportDeclaration(s) &&
-    !s.importClause?.isTypeOnly &&
-    ts.isStringLiteral(s.moduleSpecifier)
-      ? [s.moduleSpecifier.text]
-      : [],
-  );
+  return imports(file, false)
+    .filter((ref) => !ref.typeOnly)
+    .map((ref) => ref.spec);
 }
 
 const SLACK_FAMILY =
@@ -148,10 +143,9 @@ const routePath = (route: string) =>
 
 function githubPath(text: string): string | undefined {
   const path = text.split("?")[0] ?? "";
-  if (path.startsWith("{}")) return undefined;
   if (/^\/(?:repos|users|user|app)(?:\/|$)/.test(path)) return path;
   const api = /^https:\/\/api\.github\.com(\/.+)$/.exec(path);
-  if (api?.[1] && !api[1].startsWith("{}")) return api[1];
+  if (api?.[1]) return api[1];
   if (path.startsWith("https://github.com/login/oauth/")) return path;
   return undefined;
 }
@@ -275,7 +269,7 @@ interface ImportRef {
   names: string[];
 }
 
-function imports(file: string): ImportRef[] {
+function imports(file: string, includeReexports = true): ImportRef[] {
   const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
   return source.statements.flatMap((s): ImportRef[] => {
     if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier)) {
@@ -290,7 +284,12 @@ function imports(file: string): ImportRef[] {
         },
       ];
     }
-    if (ts.isExportDeclaration(s) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier)) {
+    if (
+      includeReexports &&
+      ts.isExportDeclaration(s) &&
+      s.moduleSpecifier &&
+      ts.isStringLiteral(s.moduleSpecifier)
+    ) {
       return [{ spec: s.moduleSpecifier.text, typeOnly: s.isTypeOnly, names: [] }];
     }
     return [];

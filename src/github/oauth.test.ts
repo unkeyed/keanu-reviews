@@ -41,7 +41,12 @@ describe("GitHub OAuth state", () => {
     const tampered = `${state.slice(0, -1)}${last === "a" ? "b" : "a"}`;
 
     expect(
-      verifyOAuthState({ state: tampered, secret: SECRET, expectedSlackTeamId: "T123" }),
+      verifyOAuthState({
+        state: tampered,
+        secret: SECRET,
+        expectedSlackTeamId: "T123",
+        now: () => NOW,
+      }),
     ).toBeUndefined();
     expect(
       verifyOAuthState({

@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Db } from "#db";
 import { githubLinkConfirmations, oauthStateNonces } from "#db";
-import { createTestDb } from "../db/testDb.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { confirmGithubLink, createGithubLinkConfirmation } from "./store.ts";
 import { findByGithubId, upsertIdentity } from "./store.ts";
 
@@ -9,15 +9,10 @@ const NOW = new Date("2026-08-11T12:00:00Z");
 const CODE = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
 
 let db: Db;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const testDb = await createTestDb();
-  db = testDb.db;
-  close = () => testDb.client.close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
 });
-
-afterEach(() => close());
 
 const createPending = (over: Partial<Parameters<typeof createGithubLinkConfirmation>[1]> = {}) =>
   createGithubLinkConfirmation(db, {

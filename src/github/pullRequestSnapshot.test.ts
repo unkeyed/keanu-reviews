@@ -17,23 +17,6 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-function pull(number: number, over: Record<string, unknown> = {}) {
-  return {
-    id: 1000 + number,
-    number,
-    state: "closed",
-    merged: true,
-    draft: false,
-    title: `Change ${number}`,
-    html_url: `https://github.com/unkey/api/pull/${number}`,
-    updated_at: "2026-08-12T15:00:00Z",
-    user: { id: 100, login: "oz" },
-    head: { sha: `sha${number}`, ref: "feature" },
-    base: { ref: "main" },
-    ...over,
-  };
-}
-
 describe("createPullRequestSnapshotFetcher", () => {
   it("throws a retry at the reset instead of sleeping through a rate limit", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });

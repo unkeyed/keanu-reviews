@@ -1,27 +1,23 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Db } from "../db/client.ts";
-import type { JobRow } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { type JobRow, pullRequests } from "../db/schema.ts";
 import type { CrossReview } from "../pr/crossReview.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { createDispatcher } from "./handlers.ts";
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 let posted: { repo: string; number: number; body: string }[];
 let failNextPost: boolean;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
   slack = new FakeSlackGateway();
   posted = [];
   failNextPost = false;
 });
-afterEach(() => close());
 
 const crossReview = (repos = ["unkeyed/api"]): CrossReview => ({
   repos: new Set(repos),
@@ -123,7 +119,9 @@ describe("cross-model review request", () => {
 
   it("stays quiet when the feature is off", async () => {
     await createDispatcher(handlerDeps(db, slack))(job(pullRequest("opened")), live);
-    expect(posted).toEqual([]);
+    expect((await db.select().from(pullRequests)).map((row) => row.crossReviewRequestedAt)).toEqual(
+      [null],
+    );
   });
 
   it("fails the job when the comment does not post, and posts on the retry", async () => {

@@ -7,7 +7,7 @@ import { findByGithubId, upsertIdentity } from "./store.ts";
 export interface IdentityDeps {
   db: Db;
   slack: SlackGateway;
-  fetchGithubEmail?: GithubEmailFetcher;
+  fetchGithubEmail: GithubEmailFetcher;
 }
 
 export async function resolveSlackUser(
@@ -17,7 +17,6 @@ export async function resolveSlackUser(
   const mapped = await findByGithubId(deps.db, reviewer.githubId);
   if (mapped) return mapped.slackUserId;
 
-  if (!deps.fetchGithubEmail) return undefined;
   const email = await deps.fetchGithubEmail(reviewer.login);
   if (!email) return undefined;
 

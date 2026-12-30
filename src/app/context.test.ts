@@ -1,14 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "#config";
 import { getSlackUserTokenRow, upsertIdentity, upsertSlackUserToken } from "#identity";
 import { createLogger } from "#lib";
 import { onReviewComment } from "#mirror";
 import type { Db } from "../db/client.ts";
-import { createTestDb } from "../db/testDb.ts";
 import { createTokenCipher } from "../lib/tokenCipher.ts";
 import { applyPullRequestSource, setChannel } from "../pr/store.ts";
 import { SLACK_POST_USER_SCOPE } from "../slack/oauth.ts";
 import { TEST_ENV } from "../testing/context.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { reviewCommentEvent } from "../testing/events.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
@@ -19,17 +19,13 @@ const ROTATED_KEY = "ffeeddccbbaa99887766554433221100ffeeddccbbaa998877665544332
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
-
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
-  slack = new FakeSlackGateway();
-});
-afterEach(() => close());
 
 describe("user token access", () => {
+  beforeEachDb((freshDb) => {
+    db = freshDb;
+    slack = new FakeSlackGateway();
+  });
+
   it("posts as the bot when a stored token no longer decrypts, keeping the token", async () => {
     const row = (
       await applyPullRequestSource(db, {

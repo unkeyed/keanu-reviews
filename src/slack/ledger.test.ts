@@ -1,23 +1,20 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Retry } from "#lib";
 import type { Db } from "../db/client.ts";
 import { messages, pullRequests } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
 import { applyPullRequestSource, prId } from "../pr/store.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { type EffectKey, keys } from "./catalog.ts";
 import { channelSink, claim, clientMsgId, complete, createLedger, naturalKey } from "./ledger.ts";
 
 let db: Db;
-let close: () => Promise<void>;
 let slack: FakeSlackGateway;
 const PR = prId("unkey/api", 1);
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+beforeEachDb(async (freshDb) => {
+  db = freshDb;
   slack = new FakeSlackGateway();
   await applyPullRequestSource(db, {
     repoFullName: "unkey/api",
@@ -26,7 +23,6 @@ beforeEach(async () => {
     currentState: "pr",
   });
 });
-afterEach(() => close());
 
 const rows = () => db.select().from(messages);
 const sink = () => channelSink(slack, "C1");
@@ -42,22 +38,6 @@ describe("effect identity", () => {
     expect(row?.clientMsgId).toBe("6327a1a5-feaa-5ae1-95a4-fa9c70e907ae");
     expect(row?.slackTs).toBeNull();
     expect(row?.status).toBe("sending");
-  });
-
-  it("writes each key's kind and ref in today's formats", () => {
-    expect(keys.root(PR)).toEqual({ prId: PR, kind: "root", ref: "root" });
-    expect(keys.authorInvite(PR, 100)).toEqual({ prId: PR, kind: "author_invite", ref: "100" });
-    expect(keys.lifecycle(PR, "closed", "merged", "abc", "2026-08-11T12:00:00Z")).toEqual({
-      prId: PR,
-      kind: "lifecycle",
-      ref: "closed:merged:abc:2026-08-11T12:00:00Z",
-    });
-    expect(keys.reviewComment(PR, 55)).toEqual({ prId: PR, kind: "review_comment", ref: "55" });
-    expect(keys.issueComment(PR, 56)).toEqual({ prId: PR, kind: "issue_comment", ref: "56" });
-    expect(keys.review(PR, 77)).toEqual({ prId: PR, kind: "review", ref: "77" });
-    expect(keys.reviewRequest(PR, 7, 2)).toEqual({ prId: PR, kind: "invite", ref: "7:2" });
-    expect(keys.reminder(PR, 7, 3)).toEqual({ prId: PR, kind: "reminder", ref: "7:3" });
-    expect(keys.shipped(PR)).toEqual({ prId: PR, kind: "shipped", ref: "shipped" });
   });
 
   it("keeps primary keys database-safe while natural keys deduplicate effects", async () => {

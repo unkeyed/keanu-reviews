@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { upsertIdentity } from "#identity";
 import { findAllByRepoHeadSha, findAllByRepoNumbers, findByRepoNumber } from "#pr";
 import { enqueueDeliveryJob } from "#queue";
@@ -18,20 +18,14 @@ import {
   releasePullRequestLifecycle,
   setChannel,
 } from "../pr/store.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import type { Db } from "./client.ts";
 import { jobs, messages, processedDeliveries, reminders } from "./schema.ts";
-import { createTestDb } from "./testDb.ts";
 
 let db: Db;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
-});
-afterEach(async () => {
-  await close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
 });
 
 describe("pull_requests", () => {

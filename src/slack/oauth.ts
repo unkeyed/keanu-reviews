@@ -7,10 +7,7 @@ export const SLACK_POST_USER_SCOPE = "chat:write";
 const SLACK_USER_SCOPES = `${SLACK_LEAVE_USER_SCOPE},${SLACK_POST_USER_SCOPE}`;
 
 export function hasScope(granted: string, required: string): boolean {
-  return granted
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .includes(required);
+  return granted.split(/[\s,]+/).includes(required);
 }
 
 export function createSlackAuthorizeUrl(input: {
@@ -112,7 +109,6 @@ export function createSlackOAuthClient(input: {
           id?: unknown;
           access_token?: unknown;
           scope?: unknown;
-          token_type?: unknown;
         };
         team?: { id?: unknown };
       };

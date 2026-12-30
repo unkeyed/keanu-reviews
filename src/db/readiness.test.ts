@@ -16,32 +16,19 @@ describe("database readiness", () => {
     await expect(createDbReadyCheck(testDb.db)()).resolves.toBeUndefined();
   });
 
-  it("rejects a database missing a required table", async () => {
+  it.each([
+    "identities",
+    "pull_request_lifecycle_claims",
+    "github_link_confirmations",
+    "oauth_state_nonces",
+    "slack_user_tokens",
+  ])("rejects a database missing table %s", async (table) => {
     const testDb = await createTestDb();
     cleanups.push(() => testDb.client.close());
-    await testDb.client.exec("drop table identities");
+    await testDb.client.exec(`drop table ${table}`);
 
-    await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(/identities/i);
+    await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(new RegExp(table, "i"));
   });
-
-  it("rejects a database that has not applied the lifecycle migration", async () => {
-    const testDb = await createTestDb();
-    cleanups.push(() => testDb.client.close());
-    await testDb.client.exec("drop table pull_request_lifecycle_claims");
-
-    await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(/pull_request_lifecycle_claims/i);
-  });
-
-  it.each(["github_link_confirmations", "oauth_state_nonces"])(
-    "rejects a database missing OAuth table %s",
-    async (table) => {
-      const testDb = await createTestDb();
-      cleanups.push(() => testDb.client.close());
-      await testDb.client.exec(`drop table ${table}`);
-
-      await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(new RegExp(table, "i"));
-    },
-  );
 });
 
 describe("database readiness coverage", () => {
@@ -79,13 +66,5 @@ describe("database readiness coverage", () => {
     }
     expect(unprobed).toEqual([]);
     await expect(check()).resolves.toBeUndefined();
-  });
-
-  it("rejects a database that has not applied the Slack user token migration", async () => {
-    const testDb = await createTestDb();
-    cleanups.push(() => testDb.client.close());
-    await testDb.client.exec("drop table slack_user_tokens");
-
-    await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(/slack_user_tokens/i);
   });
 });

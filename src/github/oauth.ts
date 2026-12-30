@@ -208,14 +208,10 @@ export function createGithubOAuthClient(input: {
       );
       if (!userResponse.ok) throw new GithubOAuthError("user", userResponse.status);
       const userBody = await readJson(userResponse, "user");
-      const id =
-        typeof userBody === "object" && userBody !== null
-          ? (userBody as { id?: unknown }).id
-          : undefined;
-      const login =
-        typeof userBody === "object" && userBody !== null
-          ? (userBody as { login?: unknown }).login
-          : undefined;
+      if (typeof userBody !== "object" || userBody === null) {
+        throw new GithubOAuthError("user", userResponse.status);
+      }
+      const { id, login } = userBody as { id?: unknown; login?: unknown };
       if (!Number.isSafeInteger(id) || (id as number) <= 0 || typeof login !== "string" || !login) {
         throw new GithubOAuthError("user", userResponse.status);
       }

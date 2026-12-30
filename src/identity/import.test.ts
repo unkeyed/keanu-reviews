@@ -1,13 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Db } from "../db/client.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { importIdentities } from "./link.ts";
 import { findByGithubId } from "./store.ts";
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 
 const users: Record<string, { id: number; login: string }> = {
   octocat: { id: 1, login: "octocat" },
@@ -15,14 +14,11 @@ const users: Record<string, { id: number; login: string }> = {
 };
 const fetchGithubUser = vi.fn(async (login: string) => users[login]);
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
   slack = new FakeSlackGateway();
   slack.emailToUser.set("flo@unkey.com", "U2");
 });
-afterEach(() => close());
 
 describe("importIdentities (U9 admin bulk-import)", () => {
   it("imports valid rows and skips malformed / unknown ones", async () => {

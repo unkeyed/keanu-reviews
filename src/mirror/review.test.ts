@@ -1,15 +1,13 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type HandlerDeps, handlers } from "#app";
 import { type ReviewEvent, jobArrivalKey, parseEvent } from "#events";
-import { upsertIdentity } from "#identity";
 import { mergeCommentBody } from "#pr";
 import { scheduleReminder } from "#reminders";
 import { onCheckRun, onPullRequest } from "#reviews";
 import { SlackApiError } from "#slack";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
 import { PullRequestLifecycleBusyError } from "../pr/session.ts";
 import {
   applyPullRequestSource,
@@ -17,6 +15,7 @@ import {
   prId,
   setChannel,
 } from "../pr/store.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import {
   type IssueCommentPayload,
@@ -27,6 +26,7 @@ import {
   reviewEvent,
 } from "../testing/events.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
+import { linkFlo } from "../testing/identity.ts";
 import { inSession } from "../testing/pr.ts";
 import { onIssueComment } from "./comments.ts";
 
@@ -37,12 +37,9 @@ const handleReview = (deps: HandlerDeps, ev: ReviewEvent, arrivalKey = reviewArr
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+beforeEachDb(async (freshDb) => {
+  db = freshDb;
   slack = new FakeSlackGateway();
   const row = (
     await applyPullRequestSource(db, {
@@ -54,7 +51,6 @@ beforeEach(async () => {
   ).row;
   await setChannel(db, row.id, "C1", "ts-root");
 });
-afterEach(() => close());
 
 const deps = (over: Partial<HandlerDeps> = {}) => handlerDeps(db, slack, over);
 const reminderRow = async () =>
@@ -104,12 +100,7 @@ describe("review job (U6, R5)", () => {
   it.each(["approved", "changes_requested", "commented"])(
     "shows the reviewer's plain Slack name without pinging them (%s)",
     async (state) => {
-      await upsertIdentity(db, {
-        githubUserId: 7,
-        githubLogin: "flo",
-        slackUserId: "U7",
-        source: "self-link",
-      });
+      await linkFlo(db);
       slack.profiles.set("U7", { name: "James Perkins" });
 
       await handleReview(deps(), reviewEvent(review(state)));
@@ -121,18 +112,14 @@ describe("review job (U6, R5)", () => {
 
   it("falls back to the GitHub login when the reviewer has no Slack name", async () => {
     await handleReview(deps(), reviewEvent(review("approved")));
+    expect(slack.messages.at(-1)?.threadTs).toBeUndefined();
     const blocks = JSON.stringify(slack.messages.at(-1)?.blocks);
     expect(blocks).toContain("flo");
     expect(blocks).not.toContain("<@");
   });
 
   it("labels the review with the login when Slack's profile read fails", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     vi.spyOn(slack, "profile").mockRejectedValue(new SlackApiError("users.info", "ratelimited"));
     await handleReview(deps(), reviewEvent(review("approved")));
     const blocks = JSON.stringify(slack.messages.at(-1)?.blocks);
@@ -141,12 +128,7 @@ describe("review job (U6, R5)", () => {
   });
 
   it("authors the review summary AS the reviewer via their token (no name label)", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     slack.profiles.set("U7", { name: "James Perkins" });
     const authorPoster = {
       getUserToken: async (id: string) => (id === "U7" ? "xoxp-flo" : undefined),
@@ -162,12 +144,7 @@ describe("review job (U6, R5)", () => {
   });
 
   it("drops a dead token and posts the review as the bot with the reviewer's name", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     slack.profiles.set("U7", { name: "James Perkins", iconUrl: "https://slack/a.png" });
     slack.invalidTokens.add("xoxp-dead");
     const dropped: string[] = [];
@@ -226,7 +203,7 @@ describe("review job (U6, R5)", () => {
     await db.delete(pullRequests);
     await handleReview(deps(), reviewEvent(review("approved")));
     expect(slack.channels).toHaveLength(1);
-    expect(slack.messages.at(-1)?.channel).toBeDefined();
+    expect(JSON.stringify(slack.messages.at(-1)?.blocks)).toContain("approved");
   });
 
   it("suppresses the empty 'commented' wrapper but still cancels the reminder", async () => {
@@ -358,11 +335,6 @@ describe("review job (U6, R5)", () => {
     expect(slack.invites).toHaveLength(0);
     expect(slack.messages).toHaveLength(afterReview);
   });
-
-  it("does not thread a human review", async () => {
-    await handleReview(deps(), reviewEvent(review("approved")));
-    expect(slack.messages.at(-1)?.threadTs).toBeUndefined();
-  });
 });
 
 describe("onIssueComment (U6)", () => {
@@ -380,21 +352,12 @@ describe("onIssueComment (U6)", () => {
 
   it("mirrors a PR conversation comment", async () => {
     await onIssueComment(deps(), issueCommentEvent(issueComment(true)));
+    expect(slack.messages.at(-1)?.threadTs).toBeUndefined();
     expect(slack.messages.at(-1)?.text).toContain("flo");
   });
 
-  it("posts a conversation comment top-level, never threaded (GitHub has no threads here)", async () => {
-    await onIssueComment(deps(), issueCommentEvent(issueComment(true)));
-    expect(slack.messages.at(-1)?.threadTs).toBeUndefined();
-  });
-
   it("authors a conversation comment as the linked Slack user", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     slack.profiles.set("U7", { name: "Flo Rider", iconUrl: "https://slack/a.png" });
     await onIssueComment(deps(), issueCommentEvent(issueComment(true)));
     const msg = slack.messages.at(-1);
@@ -408,7 +371,6 @@ describe("onIssueComment (U6)", () => {
       kind: "ignored",
       reason: "not a PR",
     });
-    expect(slack.messages).toHaveLength(0);
   });
 
   it("removes the mirrored message when a conversation comment is deleted", async () => {

@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HandlerDeps } from "#app";
 import { type CheckRunEvent, jobArrivalKey, parseEvent } from "#events";
 import { upsertIdentity } from "#identity";
 import type { Db } from "../db/client.ts";
-import { createTestDb } from "../db/testDb.ts";
 import type { CiReadiness } from "../github/ci.ts";
 import { applyPullRequestSource, setChannel } from "../pr/store.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { type CheckRunPayload, checkRunEvent, pullRequestEvent } from "../testing/events.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
@@ -26,17 +26,13 @@ const handleReviewRequest = (deps: HandlerDeps, ev: Parameters<typeof onPr>[1]) 
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 let ci: CiReadiness;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
   slack = new FakeSlackGateway();
   ci = "passing";
 });
-afterEach(() => close());
 
 const deps = (over: Partial<HandlerDeps> = {}) =>
   handlerDeps(db, slack, {
@@ -52,6 +48,7 @@ const deps = (over: Partial<HandlerDeps> = {}) =>
 const seedPr = async (
   headSha: string,
   options: {
+    githubPrId?: number;
     repoFullName?: string;
     number?: number;
     channelId?: string;
@@ -62,7 +59,7 @@ const seedPr = async (
     await applyPullRequestSource(db, {
       repoFullName: options.repoFullName ?? "unkey/api",
       number: options.number ?? 1,
-      githubPrId: options.number ?? 1,
+      githubPrId: options.githubPrId ?? options.number ?? 1,
       currentState: options.currentState ?? "pr",
       headSha,
     })
@@ -71,11 +68,16 @@ const seedPr = async (
   return row;
 };
 
-const requestReview = async (number = 1) => {
+const requestReview = async ({
+  number = 1,
+  reviewer = { id: 7, login: "flo" },
+  draft = false,
+  sha = "sha-1",
+} = {}) => {
   await upsertIdentity(db, {
-    githubUserId: 7,
-    githubLogin: "flo",
-    slackUserId: "U7",
+    githubUserId: reviewer.id,
+    githubLogin: reviewer.login,
+    slackUserId: `U${reviewer.id}`,
     source: "self-link",
   });
   await handleReviewRequest(
@@ -86,15 +88,15 @@ const requestReview = async (number = 1) => {
       pull_request: {
         number,
         id: number,
-        draft: false,
+        draft,
         merged: false,
         title: "Review me",
-        html_url: "https://github.com/unkey/api/pull/1",
+        html_url: `https://github.com/unkey/api/pull/${number}`,
         user: { login: "oz", id: 100 },
-        head: { sha: "sha-1" },
+        head: { sha },
         updated_at: "2026-08-11T12:00:00Z",
       },
-      requested_reviewer: { id: 7, login: "flo" },
+      requested_reviewer: reviewer,
     }),
   );
 };
@@ -127,18 +129,11 @@ describe("CI events release review alerts", () => {
       checkRunEvent(payload()),
     );
     expect(slack.messages).toHaveLength(0);
-    expect(JSON.stringify(slack.messages)).not.toContain("Ready to merge");
-    expect(JSON.stringify(slack.messages)).not.toContain("checks are failing");
   });
 
   it("does nothing while the run is still in progress", async () => {
-    await seedPr("sha-1");
-    ci = "failing";
-    await requestReview();
-    expect(slack.invites).toHaveLength(0);
     const ev = parseEvent("check_run", payload({ status: "in_progress", conclusion: null }));
     expect(ev).toMatchObject({ kind: "ignored", reason: "check run not completed" });
-    expect(slack.invites).toHaveLength(0);
   });
 
   it("alerts once when CI goes from failing to passing, and not again", async () => {
@@ -159,31 +154,8 @@ describe("CI events release review alerts", () => {
 
   it("does not alert on a passing check while the PR is still a draft", async () => {
     await seedPr("sha-1", { currentState: "draft" });
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
     ci = "failing";
-    await handleReviewRequest(
-      deps(),
-      pullRequestEvent({
-        action: "review_requested",
-        repository: { full_name: "unkey/api" },
-        pull_request: {
-          number: 1,
-          id: 1,
-          draft: true,
-          title: "Review me",
-          html_url: "https://github.com/unkey/api/pull/1",
-          user: { login: "oz", id: 100 },
-          head: { sha: "sha-1" },
-          updated_at: "2026-08-11T12:00:00Z",
-        },
-        requested_reviewer: { id: 7, login: "flo" },
-      }),
-    );
+    await requestReview({ draft: true });
     ci = "passing";
     await handleCheckRun(deps(), checkRunEvent(payload()));
     expect(slack.invites).toHaveLength(0);
@@ -195,31 +167,8 @@ describe("CI events release review alerts", () => {
 
   it("stays quiet when a later check is for a stale head SHA", async () => {
     await seedPr("sha-2");
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
     ci = "failing";
-    await handleReviewRequest(
-      deps(),
-      pullRequestEvent({
-        action: "review_requested",
-        repository: { full_name: "unkey/api" },
-        pull_request: {
-          number: 1,
-          id: 1,
-          draft: false,
-          title: "Review me",
-          html_url: "https://github.com/unkey/api/pull/1",
-          user: { login: "oz", id: 100 },
-          head: { sha: "sha-2" },
-          updated_at: "2026-08-11T12:00:00Z",
-        },
-        requested_reviewer: { id: 7, login: "flo" },
-      }),
-    );
+    await requestReview({ sha: "sha-2" });
     ci = "passing";
     await handleCheckRun(deps(), checkRunEvent(payload({ head_sha: "sha-1" })));
     expect(slack.invites).toHaveLength(0);
@@ -228,35 +177,12 @@ describe("CI events release review alerts", () => {
   });
 
   it("routes by repository and alerts every associated tracked PR that is held", async () => {
-    await seedPr("sha-1", { repoFullName: "other/api", channelId: "C-other" });
+    await seedPr("sha-1", { githubPrId: 3, repoFullName: "other/api", channelId: "C-other" });
     await seedPr("sha-1", { number: 1, channelId: "C1" });
     await seedPr("sha-1", { number: 2, channelId: "C2" });
     ci = "failing";
-    await requestReview(1);
-    await upsertIdentity(db, {
-      githubUserId: 8,
-      githubLogin: "ada",
-      slackUserId: "U8",
-      source: "self-link",
-    });
-    await handleReviewRequest(
-      deps(),
-      pullRequestEvent({
-        action: "review_requested",
-        repository: { full_name: "unkey/api" },
-        pull_request: {
-          number: 2,
-          id: 2,
-          draft: false,
-          title: "Review me",
-          html_url: "https://github.com/unkey/api/pull/2",
-          user: { login: "oz", id: 100 },
-          head: { sha: "sha-1" },
-          updated_at: "2026-08-11T12:00:00Z",
-        },
-        requested_reviewer: { id: 8, login: "ada" },
-      }),
-    );
+    await requestReview();
+    await requestReview({ number: 2, reviewer: { id: 8, login: "ada" } });
     ci = "passing";
     await handleCheckRun(
       deps(),

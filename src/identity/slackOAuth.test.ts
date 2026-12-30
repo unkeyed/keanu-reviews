@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { oauthStateNonces, slackUserTokens } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
 import { createOAuthState } from "../github/oauth.ts";
 import { createTokenCipher } from "../lib/tokenCipher.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { createSlackOAuthRoute } from "./slackOAuth.ts";
 import { getSlackUserTokenRow } from "./store.ts";
 
@@ -16,13 +16,10 @@ const NOW = 1_800_000_000_000;
 const cipher = createTokenCipher(ENC_KEY);
 
 let db: Db;
-let close: () => Promise<void>;
 const exchangeCode = vi.fn();
 
-beforeEach(async () => {
-  const testDb = await createTestDb();
-  db = testDb.db;
-  close = () => testDb.client.close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
   exchangeCode.mockReset();
   exchangeCode.mockResolvedValue({
     authedUserId: "U7",
@@ -31,8 +28,6 @@ beforeEach(async () => {
     teamId: TEAM_ID,
   });
 });
-
-afterEach(() => close());
 
 function state(over: { slackUserId?: string; teamId?: string } = {}): string {
   return createOAuthState({

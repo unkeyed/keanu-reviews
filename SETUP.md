@@ -400,9 +400,6 @@ On any long-running Node host (a managed Node platform, a container, etc.):
    scale out later, the job/reminder claiming is already DB-backed, but keep to
    one instance unless you've confirmed the concurrency model.
 
-The included `unkey.deploy.json` describes the entrypoint, health check, and the
-secret names to provide.
-
 ---
 
 ## 10. Troubleshooting
@@ -416,7 +413,6 @@ Every Slack/GitHub API error is logged with actionable detail. Common ones:
 | `installation_not_allowed` (webhook rejected) | The event's `installation.id` isn't `GITHUB_INSTALLATION_ID`. Set the right id (Step 3.6). |
 | `invalid_signature` on the webhook | `GITHUB_WEBHOOK_SECRET` doesn't match the value in the GitHub App's webhook config. |
 | `PR channel is not ready …` logged at **info**, then resolves | Normal: a child event (CI/comment) arrived before the PR channel existed; it retries and self-heals. |
-| `mergeability not computed yet` (info, retries) | Normal: GitHub computes `mergeable_state` asynchronously; it settles on retry. |
 | Merge comment or cross-model review request fails with `403` | The App lacks write permission. Do Step 8.2 (grant Pull requests: Read & write, reinstall). |
 | Cross-model review comment posts but Pullfrog never runs | Pullfrog ignores mentions from non-collaborators. Run `pullfrog config set mention.non-collaborators true --repo owner/repo` (Step 8.3). |
 | `failed to set channel topic` (warn) | Topic is best-effort; if it names a missing scope, add it and reinstall. Channel creation is unaffected. |

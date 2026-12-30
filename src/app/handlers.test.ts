@@ -1,25 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { upsertIdentity } from "#identity";
 import { Permanent, Retry, createLogger } from "#lib";
 import { findByRepoNumber } from "#pr";
 import type { Db } from "../db/client.ts";
 import type { JobRow } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { createDispatcher } from "./handlers.ts";
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
   slack = new FakeSlackGateway();
 });
-afterEach(() => close());
 
 const live = new AbortController().signal;
 const createdAt = new Date("2026-08-11T12:00:01.000Z");

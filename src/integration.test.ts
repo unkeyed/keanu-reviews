@@ -1,11 +1,11 @@
 import { createHmac } from "node:crypto";
 import type { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createDispatcher, createHttpApp } from "#app";
 import type { Db } from "./db/client.ts";
-import { createTestDb } from "./db/testDb.ts";
 import { createWorker } from "./queue/worker.ts";
 import { TEST_ENV, testContext } from "./testing/context.ts";
+import { beforeEachDb } from "./testing/database.ts";
 import { FakeSlackGateway } from "./testing/fakeSlack.ts";
 import { drainQueue } from "./testing/queue.ts";
 
@@ -13,25 +13,22 @@ const SECRET = TEST_ENV.GITHUB_WEBHOOK_SECRET;
 const REPO = "unkey/api";
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 let route: Hono;
 let worker: ReturnType<typeof createWorker>;
 let nudges = 0;
 let delivery = 0;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
   slack = new FakeSlackGateway();
   const ctx = testContext(db, slack);
   worker = createWorker(db, ctx.logger, createDispatcher(ctx.deps));
+  delivery = 0;
   nudges = 0;
   route = createHttpApp(ctx, () => {
     nudges += 1;
   });
 });
-afterEach(() => close());
 
 async function deliver(event: string, payload: object): Promise<void> {
   const body = JSON.stringify({

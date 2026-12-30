@@ -1,10 +1,10 @@
 import { createHmac } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { githubLinkConfirmations } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
 import { verifyOAuthState } from "../github/oauth.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { createSlackCommandRoute } from "./slackCommand.ts";
 import { createGithubLinkConfirmation, findByGithubId } from "./store.ts";
 
@@ -18,15 +18,10 @@ const sign = (body: string): string =>
   `v0=${createHmac("sha256", SIGNING_SECRET).update(`v0:${TS}:${body}`, "utf8").digest("hex")}`;
 
 let db: Db;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const testDb = await createTestDb();
-  db = testDb.db;
-  close = () => testDb.client.close();
+beforeEachDb((freshDb) => {
+  db = freshDb;
 });
-
-afterEach(() => close());
 
 function createApp(overrides: Partial<Parameters<typeof createSlackCommandRoute>[0]> = {}) {
   return createSlackCommandRoute({
@@ -151,13 +146,16 @@ describe("slash command /link-github (U9)", () => {
     });
   });
 
-  it("confirms the verified GitHub account once for the bound Slack user", async () => {
-    await createPending();
-    const body = new URLSearchParams({
-      user_id: "U7",
+  const confirmBody = (userId: string) =>
+    new URLSearchParams({
+      user_id: userId,
       team_id: TEAM_ID,
       text: `confirm ${CONFIRMATION_CODE}`,
     }).toString();
+
+  it("confirms the verified GitHub account once for the bound Slack user", async () => {
+    await createPending();
+    const body = confirmBody("U7");
 
     const confirmed = await post(createApp(), body);
     expect(confirmed.status).toBe(200);
@@ -174,16 +172,8 @@ describe("slash command /link-github (U9)", () => {
 
   it("does not consume a confirmation presented by the wrong Slack user", async () => {
     await createPending();
-    const attackerBody = new URLSearchParams({
-      user_id: "U8",
-      team_id: TEAM_ID,
-      text: `confirm ${CONFIRMATION_CODE}`,
-    }).toString();
-    const ownerBody = new URLSearchParams({
-      user_id: "U7",
-      team_id: TEAM_ID,
-      text: `confirm ${CONFIRMATION_CODE}`,
-    }).toString();
+    const attackerBody = confirmBody("U8");
+    const ownerBody = confirmBody("U7");
 
     expect(await (await post(createApp(), attackerBody)).json()).toMatchObject({
       text: expect.stringContaining("invalid"),
@@ -196,11 +186,7 @@ describe("slash command /link-github (U9)", () => {
 
   it("rejects and cleans up an expired confirmation", async () => {
     await createPending({ stateExpiresAt: new Date(NOW + 1_000) });
-    const body = new URLSearchParams({
-      user_id: "U7",
-      team_id: TEAM_ID,
-      text: `confirm ${CONFIRMATION_CODE}`,
-    }).toString();
+    const body = confirmBody("U7");
 
     const res = await post(createApp({ now: () => NOW + 1_000 }), body);
     expect(await res.json()).toMatchObject({ text: expect.stringContaining("expired") });

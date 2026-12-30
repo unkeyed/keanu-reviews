@@ -70,17 +70,19 @@ interface Row {
   steps: ChannelStep[];
 }
 
+const openingSteps: ChannelStep[] = [
+  { kind: "create", name: name("pr") },
+  { kind: "post-root" },
+  ...author,
+  { kind: "rename", name: name("pr") },
+  { kind: "mark-applied", from: null, state: "pr", name: name("pr") },
+];
+
 const table: Record<string, Row> = {
   "opened creates the channel, posts the root, invites the author, then applies the same name": {
     record: fresh("pr"),
     cause: webhook("opened"),
-    steps: [
-      { kind: "create", name: name("pr") },
-      { kind: "post-root" },
-      ...author,
-      { kind: "rename", name: name("pr") },
-      { kind: "mark-applied", from: null, state: "pr", name: name("pr") },
-    ],
+    steps: openingSteps,
   },
   "an opened draft creates a draft- channel": {
     record: fresh("draft"),
@@ -97,13 +99,7 @@ const table: Record<string, Row> = {
   "a missing channel is created on the current scheme even for a v1 row": {
     record: { ...fresh("pr"), channelNameVersion: 1, appliedChannelName: "pr-unkey-api-1423" },
     cause: webhook("opened"),
-    steps: [
-      { kind: "create", name: name("pr") },
-      { kind: "post-root" },
-      ...author,
-      { kind: "rename", name: name("pr") },
-      { kind: "mark-applied", from: null, state: "pr", name: name("pr") },
-    ],
+    steps: openingSteps,
   },
   "a non-lifecycle event on an applied channel only re-checks the author invite": {
     record: record(),
@@ -379,13 +375,7 @@ const table: Record<string, Row> = {
   "a child event for a new PR builds the channel and root, never a note": {
     record: fresh("pr"),
     cause: child,
-    steps: [
-      { kind: "create", name: name("pr") },
-      { kind: "post-root" },
-      ...author,
-      { kind: "rename", name: name("pr") },
-      { kind: "mark-applied", from: null, state: "pr", name: name("pr") },
-    ],
+    steps: openingSteps,
   },
   "a child event finishing an interrupted merge still announces it": {
     record: { ...record({ currentState: "merged" }), rootMessageTs: null },

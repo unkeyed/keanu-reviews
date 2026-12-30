@@ -306,7 +306,6 @@ export async function listRecentlyClosedPullRequests(db: Db, since: Date): Promi
       and(
         inArray(pullRequests.currentState, ["closed", "merged"]),
         isNotNull(pullRequests.channelId),
-        isNotNull(pullRequests.sourceUpdatedAt),
         gte(pullRequests.sourceUpdatedAt, since),
       ),
     )

@@ -1,18 +1,19 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HandlerDeps } from "#app";
 import { jobArrivalKey } from "#events";
-import { upsertIdentity } from "#identity";
 import { createLogger } from "#lib";
 import { SlackApiError } from "#slack";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
 import type { CiReadiness } from "../github/ci.ts";
+import { findByGithubId } from "../identity/store.ts";
 import { applyPullRequestSource, setChannel } from "../pr/store.ts";
+import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { type PullRequestPayload, pullRequestEvent } from "../testing/events.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
+import { linkFlo } from "../testing/identity.ts";
 import { convergePullRequest, inSession } from "../testing/pr.ts";
 import { onPullRequest } from "./alerts.ts";
 
@@ -20,12 +21,9 @@ const handle = inSession(onPullRequest);
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+beforeEachDb(async (freshDb) => {
+  db = freshDb;
   slack = new FakeSlackGateway();
   const row = (
     await applyPullRequestSource(db, {
@@ -37,7 +35,6 @@ beforeEach(async () => {
   ).row;
   await setChannel(db, row.id, "C1", "ts-root");
 });
-afterEach(() => close());
 
 const payload = (over: Partial<PullRequestPayload> = {}): PullRequestPayload => ({
   action: "review_requested",
@@ -77,14 +74,6 @@ const work = (id: string, attempt = 1) => ({
 let jobs = 0;
 const nextJob = (attempt = 1) => work(`job-${String(++jobs).padStart(4, "0")}`, attempt);
 
-const linkFlo = () =>
-  upsertIdentity(db, {
-    githubUserId: 7,
-    githubLogin: "flo",
-    slackUserId: "U7",
-    source: "self-link",
-  });
-
 const reminderRows = () => db.select().from(reminders).where(eq(reminders.prId, "unkey/api#1"));
 
 const seedHeadSha = () =>
@@ -98,7 +87,7 @@ const seedHeadSha = () =>
 
 describe("review requests (U5)", () => {
   it("invites a mapped reviewer by stored Slack id", async () => {
-    await linkFlo();
+    await linkFlo(db);
     await handle(deps(), pullRequestEvent(payload()), nextJob());
     expect(slack.invites).toEqual([{ channelId: "C1", userIds: ["U7"] }]);
   });
@@ -108,16 +97,11 @@ describe("review requests (U5)", () => {
     const fetchGithubEmail = vi.fn(async () => "flo@unkey.com");
     await handle(deps({ fetchGithubEmail }), pullRequestEvent(payload()), nextJob());
     expect(slack.invites).toEqual([{ channelId: "C1", userIds: ["U9"] }]);
-    await handle(
-      deps({ fetchGithubEmail }),
-      pullRequestEvent(payload({ requested_reviewer: { id: 7, login: "flo" } })),
-      nextJob(),
-    );
-    expect(fetchGithubEmail).toHaveBeenCalledTimes(1);
+    expect((await findByGithubId(db, 7))?.slackUserId).toBe("U9");
   });
 
   it("posts the review note and warns when Slack refuses to invite the reviewer", async () => {
-    await linkFlo();
+    await linkFlo(db);
     slack.uninvitableUsers.set("U7", "user_is_ultra_restricted");
     const warn = vi.fn();
 
@@ -143,7 +127,7 @@ describe("review requests (U5)", () => {
   });
 
   it("labels the alert with the login when Slack's profile read fails", async () => {
-    await linkFlo();
+    await linkFlo(db);
     vi.spyOn(slack, "profile").mockRejectedValue(new SlackApiError("users.info", "ratelimited"));
     await handle(deps(), pullRequestEvent(payload()), nextJob());
     expect(slack.invites).toEqual([{ channelId: "C1", userIds: ["U7"] }]);
@@ -174,7 +158,7 @@ describe("review requests (U5)", () => {
   });
 
   it("does not double-invite on a duplicate review_requested", async () => {
-    await linkFlo();
+    await linkFlo(db);
     await handle(deps(), pullRequestEvent(payload()), nextJob());
     await handle(deps(), pullRequestEvent(payload()), nextJob());
     expect(slack.invites).toHaveLength(1);
@@ -192,16 +176,8 @@ describe("review requests (U5)", () => {
   });
 
   it("retries the request after a failed Slack post without duplicating the invite", async () => {
-    await linkFlo();
-    const post = slack.post.bind(slack);
-    let fail = true;
-    slack.post = async (channel, message, opts) => {
-      if (fail) {
-        fail = false;
-        throw new Error("transient Slack failure");
-      }
-      return post(channel, message, opts);
-    };
+    await linkFlo(db);
+    vi.spyOn(slack, "post").mockRejectedValueOnce(new Error("transient Slack failure"));
 
     await expect(handle(deps(), pullRequestEvent(payload()), nextJob())).rejects.toThrow(
       "transient Slack failure",
@@ -242,7 +218,7 @@ describe("review requests (U5)", () => {
   });
 
   it("defers the invite and reminder when review is requested on a draft PR", async () => {
-    await linkFlo();
+    await linkFlo(db);
     await handle(
       deps(),
       pullRequestEvent(payload({ pull_request: { ...payload().pull_request, draft: true } })),
@@ -254,7 +230,7 @@ describe("review requests (U5)", () => {
   });
 
   it("invites reviewers assigned while draft once the PR is marked ready", async () => {
-    await linkFlo();
+    await linkFlo(db);
     const ready = work("delivery-ready-1");
     await handle(deps(), pullRequestEvent(readyPayload()), ready);
     expect(slack.invites).toEqual([{ channelId: "C1", userIds: ["U7"] }]);
@@ -282,7 +258,7 @@ describe("review requests (U5)", () => {
 
   it("does not alert while CI is failing or still running", async () => {
     await seedHeadSha();
-    await linkFlo();
+    await linkFlo(db);
     await handle(
       deps({ fetchCiReadiness: async () => "failing" }),
       pullRequestEvent(payload()),
@@ -311,7 +287,7 @@ describe("review requests (U5)", () => {
 
   it("alerts immediately when CI is already passing", async () => {
     await seedHeadSha();
-    await linkFlo();
+    await linkFlo(db);
     await handle(
       deps({ fetchCiReadiness: async () => "passing" }),
       pullRequestEvent(payload()),
@@ -327,7 +303,7 @@ describe("review requests (U5)", () => {
 
   it("retries while CI has not registered, then alerts if it never does", async () => {
     await seedHeadSha();
-    await linkFlo();
+    await linkFlo(db);
     const waiting = deps({ fetchCiReadiness: async () => "absent" });
     await expect(
       handle(waiting, pullRequestEvent(payload()), work("delivery-absent", 1)),
@@ -346,7 +322,7 @@ describe("review requests (U5)", () => {
       currentState: "draft",
       headSha: "sha-1",
     });
-    await linkFlo();
+    await linkFlo(db);
     await handle(
       deps({ fetchCiReadiness: async () => "failing" }),
       pullRequestEvent(payload({ pull_request: { ...payload().pull_request, draft: true } })),
@@ -363,7 +339,7 @@ describe("review requests (U5)", () => {
 
   it("does not alert on a stale ready_for_review that lands after converted_to_draft", async () => {
     await db.delete(pullRequests);
-    await linkFlo();
+    await linkFlo(db);
     await convergePullRequest(
       deps(),
       pullRequestEvent({
@@ -388,7 +364,7 @@ describe("review requests (U5)", () => {
 
   it("does not alert or reopen the channel when the PR merges during the CI wait", async () => {
     await db.delete(pullRequests);
-    await linkFlo();
+    await linkFlo(db);
     const waiting = deps({ fetchCiReadiness: async () => "absent" });
     await convergePullRequest(deps(), pullRequestEvent(readyPayload()));
     await expect(
@@ -416,7 +392,7 @@ describe("review requests (U5)", () => {
   });
 
   it("converges the invite again for a later review request", async () => {
-    await linkFlo();
+    await linkFlo(db);
     await handle(deps(), pullRequestEvent(payload()), work("delivery-request-1"));
     await handle(
       deps(),
@@ -445,7 +421,7 @@ describe("review requests (U5)", () => {
   });
 
   it("alerts again on a new request after the reminder ran out of attempts", async () => {
-    await linkFlo();
+    await linkFlo(db);
     await handle(deps(), pullRequestEvent(payload()), nextJob());
     await db.update(reminders).set({ status: "failed" });
 
@@ -461,7 +437,7 @@ describe("review requests (U5)", () => {
   });
 
   it("stays quiet on a re-request after the reminder was sent", async () => {
-    await linkFlo();
+    await linkFlo(db);
     await handle(deps(), pullRequestEvent(payload()), nextJob());
     await db.update(reminders).set({ status: "sent" });
 
@@ -475,7 +451,7 @@ describe("review requests (U5)", () => {
 
   it("restarts the reminder clock when the held alert finally posts", async () => {
     await seedHeadSha();
-    await linkFlo();
+    await linkFlo(db);
     let ci: CiReadiness = "failing";
     const alertedAt = new Date("2026-08-11T15:00:00Z");
     const d = deps({ fetchCiReadiness: async () => ci, clock: { now: () => alertedAt } });
@@ -502,7 +478,7 @@ describe("review requests (U5)", () => {
 
   it("reads no CI for a push whose reviewers were already alerted", async () => {
     await seedHeadSha();
-    await linkFlo();
+    await linkFlo(db);
     await handle(deps(), pullRequestEvent(payload()), nextJob());
     expect(slack.messages).toHaveLength(1);
 

@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,16 +8,12 @@ import type { LedgerKind } from "../slack/catalog.ts";
 import { claim } from "../slack/ledger.ts";
 import type { Db } from "./client.ts";
 import * as schema from "./schema.ts";
+import { migrationFiles, migrationStatements } from "./testDb.ts";
 
-const migrationDirectory = fileURLToPath(new URL("./migrations", import.meta.url));
 const clients: PGlite[] = [];
 
 async function applyMigration(client: PGlite, fileName: string): Promise<void> {
-  const ddl = readFileSync(`${migrationDirectory}/${fileName}`, "utf8");
-  for (const statement of ddl.split("--> statement-breakpoint")) {
-    const sql = statement.trim();
-    if (sql) await client.exec(sql);
-  }
+  for (const statement of migrationStatements(fileName)) await client.exec(statement);
 }
 
 function legacyClientMessageId(naturalKey: string): string {
@@ -229,11 +223,7 @@ describe("incremental legacy-schema upgrade", () => {
     ]);
 
     // Today's ledger writes every messages column, so finish the upgrade first.
-    for (const file of readdirSync(migrationDirectory)
-      .filter((name) => name.endsWith(".sql") && name > "0006")
-      .sort()) {
-      await applyMigration(client, file);
-    }
+    for (const file of migrationFiles()) if (file > "0006") await applyMigration(client, file);
     const db = drizzle(client, { schema }) as unknown as Db;
     await expect(
       claim(
@@ -257,11 +247,7 @@ describe("job lanes upgrade", () => {
   it("backfills the PR lanes of jobs that can still run, as new deliveries get them", async () => {
     const client = new PGlite();
     clients.push(client);
-    for (const file of readdirSync(migrationDirectory)
-      .filter((name) => name.endsWith(".sql") && name < "0010")
-      .sort()) {
-      await applyMigration(client, file);
-    }
+    for (const file of migrationFiles()) if (file < "0010") await applyMigration(client, file);
     const repository = { full_name: "Unkey/API" };
     const pr = (number: unknown) => JSON.stringify({ repository, pull_request: { number } });
     const run = (prs: unknown) => JSON.stringify({ repository, check_run: { pull_requests: prs } });

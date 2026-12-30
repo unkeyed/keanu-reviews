@@ -1,20 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ConfigError, ConfigSchema, SECRET_KEYS, loadConfig } from "./env.ts";
 
-const validEnv = (): NodeJS.ProcessEnv => ({
-  GITHUB_APP_ID: "123456",
-  GITHUB_APP_PRIVATE_KEY: "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----",
-  GITHUB_WEBHOOK_SECRET: "whsec_test_secret",
-  GITHUB_INSTALLATION_ID: "42",
-  GITHUB_OAUTH_CLIENT_ID: "Iv1.client-id",
-  GITHUB_OAUTH_CLIENT_SECRET: "github_oauth_client_secret",
-  OAUTH_STATE_SECRET: "oauth_state_secret_with_at_least_32_bytes",
-  PUBLIC_URL: "https://bot.example.com/",
-  SLACK_BOT_TOKEN: "xoxb-test-token",
-  SLACK_SIGNING_SECRET: "slack_signing_secret",
-  SLACK_TEAM_ID: "T123",
-  DATABASE_URL: "postgres://user:pass@localhost:5432/db",
-});
+import { TEST_ENV } from "../testing/context.ts";
+
+const validEnv = (): NodeJS.ProcessEnv => ({ ...TEST_ENV });
 
 describe("loadConfig", () => {
   it("loads and validates when all required env vars are present", () => {
@@ -56,11 +45,7 @@ describe("loadConfig", () => {
     const env = validEnv();
     env.SLACK_BOT_TOKEN = undefined;
     expect(() => loadConfig(env)).toThrowError(ConfigError);
-    try {
-      loadConfig(env);
-    } catch (err) {
-      expect((err as ConfigError).message).toContain("SLACK_BOT_TOKEN");
-    }
+    expect(() => loadConfig(env)).toThrowError(/SLACK_BOT_TOKEN/);
   });
 
   it("rejects a non-numeric installation id", () => {
