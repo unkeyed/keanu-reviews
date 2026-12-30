@@ -69,6 +69,7 @@ export function planChannel(
   snapshot: PrSnapshot,
   cause: ConvergeCause,
   features: ChannelFeatures,
+  claim = causeClaim(cause, snapshot),
 ): ChannelStep[] {
   const steps: ChannelStep[] = [];
   const create = !record.channelId;
@@ -97,7 +98,7 @@ export function planChannel(
   if (isTerminal(desired)) steps.push({ kind: "cancel-reminders" });
 
   const note: ChannelStep[] =
-    hasRoot && causeClaim(cause, snapshot).kind === "asserted"
+    hasRoot && claim.kind === "asserted"
       ? [{ kind: "lifecycle-note", action: causeAction(cause), state: desired }]
       : [];
 

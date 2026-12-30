@@ -213,15 +213,26 @@ const EVENT_PARSERS: Readonly<Record<string, EventParser>> = {
   },
 };
 
-export function parseEvent(event: string, raw: unknown): DomainEvent {
+function classifyEnvelope(event: string, raw: unknown) {
   const parser = Object.hasOwn(EVENT_PARSERS, event) ? EVENT_PARSERS[event] : undefined;
   const head = envelope.safeParse(raw);
   const action = head.success ? (head.data.action ?? null) : null;
-  if (!parser) return { kind: "ignored", event, action, reason: "unknown event" };
-  if (!head.success) throw invalid(event, head.error);
+  if (!parser) return { action, reason: "unknown event" };
+  if (!head.success) return { error: head.error };
 
   const reason = parser.skip?.(head.data);
-  if (reason) return { kind: "ignored", event, action, reason };
+  return reason ? { action, reason } : { parser };
+}
+
+/** Queue malformed deliveries so the worker can report validation failures. */
+export function ignoredReason(event: string, raw: unknown): string | undefined {
+  return classifyEnvelope(event, raw).reason;
+}
+
+export function parseEvent(event: string, raw: unknown): DomainEvent {
+  const { action, reason, error, parser } = classifyEnvelope(event, raw);
+  if (reason !== undefined) return { kind: "ignored", event, action, reason };
+  if (error) throw invalid(event, error);
 
   const parsed = parser.schema.safeParse(raw);
   if (!parsed.success) throw invalid(event, parsed.error);
@@ -233,15 +244,4 @@ function invalid(event: string, error: z.ZodError): Permanent {
     (issue) => `${issue.path.join(".") || "payload"}: ${issue.message}`,
   );
   return new Permanent(`invalid ${event} payload`, { issues: fields });
-}
-
-/** A malformed payload is queued, not ignored, so its job fails where an operator can see it. */
-export function ignoredReason(event: string, raw: unknown): string | undefined {
-  try {
-    const parsed = parseEvent(event, raw);
-    return parsed.kind === "ignored" ? parsed.reason : undefined;
-  } catch (err) {
-    if (err instanceof Permanent) return undefined;
-    throw err;
-  }
 }

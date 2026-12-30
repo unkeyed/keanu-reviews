@@ -1,0 +1,1 @@
+Use the lab shell tool to perform the requested work in the simulation. Submit commands in order. End immediately when the episode ends. Only tool calls count. Use standard commands without redirection or extra diagnostics.

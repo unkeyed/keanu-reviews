@@ -1,5 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   type Db,
   type PullRequestRow,
@@ -20,6 +34,7 @@ export interface PrSourceInput {
   number: number;
   githubPrId: number;
   currentState: PrState;
+  preserveTerminalState?: boolean;
   headSha?: string | null;
   sourceUpdatedAt?: Date | null;
   sourceArrivalKey?: ArrivalKey | null;
@@ -70,7 +85,10 @@ export async function applyPullRequestSource(db: Db, input: PrSourceInput): Prom
       set: {
         repoFullName: values.repoFullName,
         number: values.number,
-        currentState: values.currentState,
+        currentState: input.preserveTerminalState
+          ? sql`case when ${pullRequests.currentState} in ('closed', 'merged')
+                then ${pullRequests.currentState} else excluded.current_state end`
+          : values.currentState,
         ...(input.sourceUpdatedAt !== undefined ? { sourceUpdatedAt: values.sourceUpdatedAt } : {}),
         ...(input.sourceArrivalKey !== undefined
           ? { sourceArrivalKey: values.sourceArrivalKey }
@@ -301,9 +319,14 @@ export async function findById(db: Db, id: string): Promise<PrRow | undefined> {
   return row as PrRow | undefined;
 }
 
-export async function listOpenPullRequestsForReconciliation(db: Db): Promise<PrRow[]> {
-  const rows = await db
-    .select()
+export async function listOpenPullRequestsForReconciliation(db: Db) {
+  return db
+    .select({
+      repoFullName: pullRequests.repoFullName,
+      number: pullRequests.number,
+      githubPrId: pullRequests.githubPrId,
+      id: pullRequests.id,
+    })
     .from(pullRequests)
     .where(
       and(
@@ -315,14 +338,18 @@ export async function listOpenPullRequestsForReconciliation(db: Db): Promise<PrR
       ),
     )
     .orderBy(asc(pullRequests.repoFullName), asc(pullRequests.number));
-  return rows as PrRow[];
 }
 
 const RE_ARCHIVE_LIMIT = 500;
 
-export async function listRecentlyClosedPullRequests(db: Db, since: Date): Promise<PrRow[]> {
-  const rows = await db
-    .select()
+export async function listRecentlyClosedPullRequests(db: Db, since: Date) {
+  return db
+    .select({
+      repoFullName: pullRequests.repoFullName,
+      number: pullRequests.number,
+      githubPrId: pullRequests.githubPrId,
+      channelId: pullRequests.channelId,
+    })
     .from(pullRequests)
     .where(
       and(
@@ -334,7 +361,6 @@ export async function listRecentlyClosedPullRequests(db: Db, since: Date): Promi
     )
     .orderBy(desc(pullRequests.sourceUpdatedAt))
     .limit(RE_ARCHIVE_LIMIT);
-  return rows as PrRow[];
 }
 
 export async function findAllByRepoHeadSha(
