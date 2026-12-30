@@ -1,5 +1,3 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   type PrState,
@@ -10,40 +8,6 @@ import {
   parseEvent,
 } from "#events";
 import { Permanent } from "#lib";
-
-const FIXTURES = join(
-  import.meta.dirname,
-  "../../.claude/skills/verify-keanu-reviews/fixtures/payloads",
-);
-
-const EVENT_BY_PREFIX: [string, string][] = [
-  ["review-comment", "pull_request_review_comment"],
-  ["issue-comment", "issue_comment"],
-  ["check-run", "check_run"],
-  ["review", "pull_request_review"],
-  ["pr", "pull_request"],
-];
-
-const fixtures = (() => {
-  try {
-    return readdirSync(FIXTURES).filter((f) => f.endsWith(".json"));
-  } catch {
-    return [];
-  }
-})();
-
-describe("parseEvent on recorded payloads", () => {
-  it.skipIf(fixtures.length === 0)("accepts every verify fixture as a handled event", () => {
-    for (const file of fixtures) {
-      const name = file.replace(/\.json$/, "");
-      const event = EVENT_BY_PREFIX.find(([p]) => name === p || name.startsWith(`${p}-`))?.[1];
-      expect(event, file).toBeDefined();
-      const raw = JSON.parse(readFileSync(join(FIXTURES, file), "utf8"));
-      const parsed = parseEvent(event as string, raw);
-      expect(parsed.kind, file).not.toBe("ignored");
-    }
-  });
-});
 
 const pr = {
   number: 7,

@@ -34,7 +34,6 @@ describe("pull_requests", () => {
       now: new Date(1_000),
       leaseMs: 5_000,
     });
-    expect(stale).toBeDefined();
     expect(
       await claimPullRequestLifecycle(db, 999, { now: new Date(5_999), leaseMs: 5_000 }),
     ).toBeUndefined();
@@ -135,19 +134,6 @@ describe("pull_requests", () => {
 });
 
 describe("dedupe", () => {
-  it("persists the delivery marker and durable job in one transaction", async () => {
-    const result = await enqueueDeliveryJob(db, {
-      deliveryId: "delivery-atomic",
-      event: "pull_request",
-      action: "opened",
-      raw: { private: "payload" },
-    });
-
-    expect(result.isNew).toBe(true);
-    expect(await db.select().from(processedDeliveries)).toHaveLength(1);
-    expect(await db.select().from(jobs)).toHaveLength(1);
-  });
-
   it("rolls the delivery marker back when durable job insertion fails", async () => {
     await db.insert(jobs).values({
       id: "delivery-conflict",

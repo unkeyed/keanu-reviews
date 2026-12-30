@@ -80,6 +80,7 @@ describe("onReviewComment (U6)", () => {
     await seedChannel();
     await onReviewComment(deps(), reviewCommentEvent(payload()));
     const msg = slack.messages.at(-1);
+    expect(msg?.text).toContain("New review comment");
     const text = JSON.stringify(msg?.blocks);
     expect(text).toContain("https://github.com/unkey/api/pull/1423#discussion_r55|Open");
     expect(text).not.toContain("/blob/");
@@ -806,11 +807,5 @@ describe("onReviewComment (U6)", () => {
     const message = slack.messages.at(-1);
     expect(JSON.stringify(message)).not.toContain("<!channel>");
     expect(JSON.stringify(message)).not.toContain("<!everyone>");
-  });
-
-  it("sets a top-level text fallback on every message", async () => {
-    await seedChannel();
-    await onReviewComment(deps(), reviewCommentEvent(payload()));
-    expect(slack.messages.at(-1)?.text).toBeTruthy();
   });
 });

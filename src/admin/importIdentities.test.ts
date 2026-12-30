@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ConfigError } from "#config";
-import { createTestDb } from "../db/testDb.ts";
+import type { Db } from "../db/client.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { findByGithubId } from "../identity/store.ts";
 import { testContext } from "../testing/context.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
@@ -52,6 +53,11 @@ describe("identity import input", () => {
 });
 
 describe("identity import CLI", () => {
+  let db: Db;
+  useTestDb((database) => {
+    db = database;
+  });
+
   const io = () => ({ stdout: vi.fn(), stderr: vi.fn() });
   const unopened = () => {
     throw new Error("the command opened the service context");
@@ -77,7 +83,6 @@ describe("identity import CLI", () => {
 
   it("reports aggregate results and closes the service context", async () => {
     const { stdout, stderr } = io();
-    const testDb = await createTestDb();
     const dir = await mkdtemp(join(tmpdir(), "identity-import-"));
     try {
       const file = join(dir, "identities.json");
@@ -88,7 +93,7 @@ describe("identity import CLI", () => {
           { github_login: "ghost", slack_user_id: "U999" },
         ]),
       );
-      const ctx = testContext(testDb.db, new FakeSlackGateway(), {
+      const ctx = testContext(db, new FakeSlackGateway(), {
         fetchGithubUser: async (login) => (login === "octocat" ? { id: 1, login } : undefined),
       });
 
@@ -103,10 +108,9 @@ describe("identity import CLI", () => {
       });
       expect(stderr).not.toHaveBeenCalled();
       expect(ctx.closed()).toBe(true);
-      expect((await findByGithubId(testDb.db, 1))?.slackUserId).toBe("U123");
+      expect((await findByGithubId(db, 1))?.slackUserId).toBe("U123");
     } finally {
       await rm(dir, { recursive: true });
-      await testDb.client.close();
     }
   });
 

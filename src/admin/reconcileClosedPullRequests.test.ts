@@ -1,20 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigError } from "#config";
-import type { Db } from "../db/client.ts";
 import { createTestDb } from "../db/testDb.ts";
 import { testContext } from "../testing/context.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { runReconcileClosedPullRequestsCli } from "./reconcileClosedPullRequests.ts";
-
-let db: Db;
-let close: () => Promise<void>;
-
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
-});
-afterEach(() => close());
 
 const io = () => ({ stdout: vi.fn(), stderr: vi.fn() });
 const unopened = () => {
@@ -55,35 +44,44 @@ describe("reconcile closed pull requests CLI", () => {
     expect(stdout).not.toHaveBeenCalled();
   });
 
-  it("prints the run's summary, exits 0 and closes the service context", async () => {
-    const { stdout, stderr } = io();
-    const ctx = testContext(db, new FakeSlackGateway());
-
-    await expect(
-      runReconcileClosedPullRequestsCli(["--"], { stdout, stderr }, () => ctx),
-    ).resolves.toBe(0);
-
-    expect(JSON.parse(stdout.mock.calls[0]?.[0] as string)).toMatchObject({
-      checked: 0,
-      failed: 0,
-      overlapped: false,
+  describe("with a service context", () => {
+    let testDb: Awaited<ReturnType<typeof createTestDb>>;
+    beforeEach(async () => {
+      testDb = await createTestDb();
+      return async () => {
+        if (!testDb.client.closed) await testDb.client.close();
+      };
     });
-    expect(stderr).not.toHaveBeenCalled();
-    expect(ctx.closed()).toBe(true);
-  });
 
-  it("exits 1 with a generic message when the run throws", async () => {
-    const { stdout, stderr } = io();
-    const ctx = testContext(db, new FakeSlackGateway());
-    await close();
-    close = async () => {};
+    it("prints the run's summary, exits 0 and closes the service context", async () => {
+      const { stdout, stderr } = io();
+      const ctx = testContext(testDb.db, new FakeSlackGateway());
 
-    await expect(
-      runReconcileClosedPullRequestsCli([], { stdout, stderr }, () => ctx),
-    ).resolves.toBe(1);
-    expect(stderr).toHaveBeenCalledWith(
-      "pull request reconciliation failed; see logs for the pull requests that did not finish",
-    );
-    expect(ctx.closed()).toBe(true);
+      await expect(
+        runReconcileClosedPullRequestsCli(["--"], { stdout, stderr }, () => ctx),
+      ).resolves.toBe(0);
+
+      expect(JSON.parse(stdout.mock.calls[0]?.[0] as string)).toMatchObject({
+        checked: 0,
+        failed: 0,
+        overlapped: false,
+      });
+      expect(stderr).not.toHaveBeenCalled();
+      expect(ctx.closed()).toBe(true);
+    });
+
+    it("exits 1 with a generic message when the run throws", async () => {
+      const { stdout, stderr } = io();
+      const ctx = testContext(testDb.db, new FakeSlackGateway());
+      await testDb.client.close();
+
+      await expect(
+        runReconcileClosedPullRequestsCli([], { stdout, stderr }, () => ctx),
+      ).resolves.toBe(1);
+      expect(stderr).toHaveBeenCalledWith(
+        "pull request reconciliation failed; see logs for the pull requests that did not finish",
+      );
+      expect(ctx.closed()).toBe(true);
+    });
   });
 });
