@@ -95,9 +95,16 @@ async function release(db: Db, row: MessageRow): Promise<void> {
   await db.update(messages).set({ status: "pending", claimedAt: null }).where(currentClaim(row));
 }
 
-async function find(db: Db, key: EffectKey): Promise<MessageRow | undefined> {
+type EffectRow = Pick<MessageRow, "status" | "slackTs" | "threadTs" | "claimedAt">;
+
+async function find(db: Db, key: EffectKey): Promise<EffectRow | undefined> {
   const [row] = await db
-    .select()
+    .select({
+      status: messages.status,
+      slackTs: messages.slackTs,
+      threadTs: messages.threadTs,
+      claimedAt: messages.claimedAt,
+    })
     .from(messages)
     .where(eq(messages.naturalKey, naturalKey(key)))
     .limit(1);
@@ -150,7 +157,7 @@ export type EffectState =
   | { status: "none" | "in-flight" | "tombstoned" }
   | { status: "sent"; ts: string; threadTs: string | undefined };
 
-function stateOf(row: MessageRow | undefined): EffectState {
+function stateOf(row: EffectRow | undefined): EffectState {
   if (!row) return { status: "none" };
   if (row.status !== "sent") return { status: "in-flight" };
   return row.slackTs
@@ -158,7 +165,7 @@ function stateOf(row: MessageRow | undefined): EffectState {
     : { status: "tombstoned" };
 }
 
-const sentTsOf = (row: MessageRow | undefined) => {
+const sentTsOf = (row: EffectRow | undefined) => {
   const state = stateOf(row);
   return state.status === "sent" ? state.ts : undefined;
 };
@@ -169,7 +176,7 @@ function settled(state: EffectState): Delivered | undefined {
   return undefined;
 }
 
-const busy = (key: EffectKey, row: MessageRow | undefined, now: Date) =>
+const busy = (key: EffectKey, row: EffectRow | undefined, now: Date) =>
   new Retry(
     `Slack effect is already being delivered: ${key.kind}`,
     { kind: key.kind },
