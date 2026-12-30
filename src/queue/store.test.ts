@@ -70,8 +70,9 @@ describe("enqueueDeliveryJob", () => {
       raw: { nested: { list: [1, "two"] } },
     });
 
-    expect(result).toEqual({ isNew: true, job: await row("d-new") });
-    expect(await row("d-new")).toMatchObject({
+    expect(result).toEqual({ isNew: true });
+    const job = claimed(await row("d-new"));
+    expect(job).toMatchObject({
       id: "d-new",
       deliveryId: "d-new",
       event: "issue_comment",
@@ -81,7 +82,6 @@ describe("enqueueDeliveryJob", () => {
       attempts: 0,
       claimedAt: null,
     });
-    const job = claimed(await row("d-new"));
     expect(job.availableAt.getTime()).toBe(job.createdAt.getTime());
   });
 
