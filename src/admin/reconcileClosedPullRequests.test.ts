@@ -1,20 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ConfigError } from "#config";
-import type { Db } from "../db/client.ts";
 import { createTestDb } from "../db/testDb.ts";
 import { testContext } from "../testing/context.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { runReconcileClosedPullRequestsCli } from "./reconcileClosedPullRequests.ts";
-
-let db: Db;
-let close: () => Promise<void>;
-
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
-});
-afterEach(() => close());
 
 const io = () => ({ stdout: vi.fn(), stderr: vi.fn() });
 const unopened = () => {
@@ -55,7 +44,11 @@ describe("reconcile closed pull requests CLI", () => {
     expect(stdout).not.toHaveBeenCalled();
   });
 
-  it("prints the run's summary, exits 0 and closes the service context", async () => {
+  it("prints the run's summary, exits 0 and closes the service context", async ({
+    onTestFinished,
+  }) => {
+    const { db, client } = await createTestDb();
+    onTestFinished(() => client.close());
     const { stdout, stderr } = io();
     const ctx = testContext(db, new FakeSlackGateway());
 
@@ -73,10 +66,10 @@ describe("reconcile closed pull requests CLI", () => {
   });
 
   it("exits 1 with a generic message when the run throws", async () => {
+    const { db, client } = await createTestDb();
     const { stdout, stderr } = io();
     const ctx = testContext(db, new FakeSlackGateway());
-    await close();
-    close = async () => {};
+    await client.close();
 
     await expect(
       runReconcileClosedPullRequestsCli([], { stdout, stderr }, () => ctx),
