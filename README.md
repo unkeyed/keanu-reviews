@@ -99,7 +99,7 @@ GitHub App webhook  ──►  /webhooks/github  ──►  jobs table  ──�
 
 ## Requirements
 
-- **Node.js 20+** (developed on Node 24) and **pnpm**.
+- **Node.js 22+** (developed on Node 24) and **pnpm 10** (pinned in `package.json`).
 - A **PostgreSQL** database (any Postgres works; the reference deployment uses a
   managed Postgres).
 - A **GitHub App** installed on the org/repos you want mirrored.
