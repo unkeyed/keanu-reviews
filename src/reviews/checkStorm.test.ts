@@ -6,6 +6,7 @@ import { createCiReadinessFetcher } from "#github";
 import { createLogger } from "#lib";
 import { createWorker, enqueueDeliveryJob } from "#queue";
 import type { Db } from "../db/client.ts";
+import { pullRequests } from "../db/schema.ts";
 import { createTestDb } from "../db/testDb.ts";
 import type { PrRow } from "../pr/store.ts";
 import { applyPullRequestSource, setChannel } from "../pr/store.ts";
@@ -314,6 +315,25 @@ describe("the queued re-check", () => {
     await drainQueue(worker()); // a fresh process: nothing is remembered in memory
     expect(alerts()).toBe(1);
     expect((await recheck()).status).toBe("done");
+  });
+
+  it("does not wait for a run that finished while another commit was the head", async () => {
+    const headIs = (headSha: string) =>
+      db.update(pullRequests).set({ headSha }).where(eq(pullRequests.id, pr.id));
+    for (const id of [1, 2, 3]) start(id);
+    const w = worker();
+    const done = async (id: number) => {
+      finish(id);
+      await webhook(id);
+      await drainQueue(w);
+    };
+    await done(1);
+    await headIs("sha-2");
+    await done(2);
+    await headIs(SHA);
+    await done(3);
+
+    expect(alerts()).toBe(1);
   });
 
   it("is cancelled once nothing is unfinished", async () => {

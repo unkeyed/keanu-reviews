@@ -65,6 +65,8 @@ async function checkPrs(
         headSha: row.headSha,
         eventSha: headSha,
       });
+      // A force-push can bring this commit back, so its re-check must not wait for these runs.
+      await deps.checkJobs.settle(row, headSha, finished);
       continue;
     }
     try {
