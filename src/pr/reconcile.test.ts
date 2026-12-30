@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Logger } from "#lib";
+import { type Logger, Retry } from "#lib";
 import { scheduleReminder } from "#reminders";
+import type { OpenChannelList } from "#slack";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
 import { useTestDb } from "../db/testDb.ts";
@@ -18,7 +19,12 @@ import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { convergePullRequest } from "../testing/pr.ts";
 import type { PrDeps } from "./converge.ts";
 import { createClosedPullRequestReconciliation } from "./reconcile.ts";
-import { claimPullRequestLifecycle, findByRepoNumber, prId } from "./store.ts";
+import {
+  claimPullRequestLifecycle,
+  findByRepoNumber,
+  prId,
+  releasePullRequestLifecycle,
+} from "./store.ts";
 
 let db: Db;
 let slack: FakeSlackGateway;
@@ -332,6 +338,33 @@ describe("closed pull request reconciliation", () => {
     expect(slack.channel("C1")?.archived).toBe(true);
   });
 
+  it("summarizes open PRs and logs missing PRs individually", async () => {
+    const deps = handler();
+    await openPr(1, 101, deps);
+    await openPr(2, 102, deps);
+    await openPr(3, 103, deps);
+    const run = createClosedPullRequestReconciliation(deps, async (_, number) => ({
+      snapshot: number === 3 ? undefined : snapshot(number, 100 + number, { state: "open" }),
+    }));
+
+    events.length = 0;
+    const summary = await run();
+    expect(summary.skipped).toBe(3);
+    expect(summary).not.toHaveProperty("stillOpen");
+    expect(events).toEqual([
+      {
+        level: "info",
+        msg: "pull request reconciliation skipped; GitHub PR not found",
+        fields: expect.objectContaining({ number: 3 }),
+      },
+      {
+        level: "info",
+        msg: "pull request reconciliation finished",
+        fields: { ...summary, stillOpen: 2 },
+      },
+    ]);
+  });
+
   it("leaves a pull request GitHub still reports as open", async () => {
     const deps = handler();
     await openPr(3, 103, deps);
@@ -589,5 +622,183 @@ describe("closed pull request reconciliation", () => {
     await expect(run()).resolves.toMatchObject({ overlapped: true, checked: 0, failed: 0 });
     release();
     await expect(first).resolves.toMatchObject({ overlapped: false, checked: 1, skipped: 1 });
+  });
+
+  describe("re-archive sweep over many closed PRs", () => {
+    /** PR n closed n seconds ago, so PR 1 is the most recent. `drifted` channels are open. */
+    async function seedClosed(count: number, drifted: number[]) {
+      const numbers = Array.from({ length: count }, (_, i) => i + 1);
+      await db.insert(pullRequests).values(
+        numbers.map((number) => ({
+          id: prId("unkey/api", number),
+          repoFullName: "unkey/api",
+          number,
+          githubPrId: 1000 + number,
+          channelId: `C${number}`,
+          currentState: "merged" as const,
+          appliedState: "merged" as const,
+          sourceUpdatedAt: new Date(Date.now() - number * 1000),
+        })),
+      );
+      slack.channels = numbers.map((number) => ({
+        id: `C${number}`,
+        name: `merged-${number}`,
+        archived: !drifted.includes(number),
+      }));
+    }
+
+    /** Runs long waits at once and records them. */
+    function skipWaits(onWait: (ms: number) => Promise<void> = async () => {}): number[] {
+      const real = globalThis.setTimeout;
+      const waits: number[] = [];
+      vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms = 0) => {
+        if (ms < 1000) return real(fn, ms);
+        waits.push(ms);
+        return real(() => void onWait(ms).then(fn), 0);
+      }) as typeof setTimeout);
+      return waits;
+    }
+    afterEach(() => vi.restoreAllMocks());
+
+    const listing = (over: Partial<OpenChannelList>, open: string[] = []) =>
+      vi.spyOn(slack, "listOpenChannels").mockResolvedValue({
+        open: new Set(open),
+        outcome: "complete",
+        calls: 1,
+        ...over,
+      });
+    const checkedChannels = (spy: { mock: { calls: [string][] } }) =>
+      spy.mock.calls.map(([channel]) => channel);
+    const sweep = (signal?: AbortSignal) =>
+      createClosedPullRequestReconciliation(handler(), noSnapshots)(signal);
+
+    it("asks Slack only about the channels a complete listing shows open", async () => {
+      await seedClosed(101, [7, 90]);
+      const isArchived = vi.spyOn(slack, "isArchived");
+
+      const result = await sweep();
+
+      expect(result).toMatchObject({ reArchived: 2, failed: 0, reArchiveUnchecked: 0 });
+      expect(checkedChannels(isArchived)).toEqual(["C7", "C90"]);
+      expect(slack.channels.every((channel) => channel.archived)).toBe(true);
+    });
+
+    it("asks directly, inside the rate limit, when few PRs closed", async () => {
+      await seedClosed(100, [100]);
+      const list = vi.spyOn(slack, "listOpenChannels");
+      const isArchived = vi.spyOn(slack, "isArchived");
+      const waits = skipWaits();
+
+      const result = await sweep();
+
+      expect(result).toMatchObject({ reArchived: 1, failed: 0, reArchiveUnchecked: 0 });
+      expect(list).not.toHaveBeenCalled();
+      expect(isArchived).toHaveBeenCalledTimes(100);
+      expect(waits.filter((ms) => ms === 2_500)).toHaveLength(80);
+    });
+
+    it("checks every PR when the listing fails, starting with the ones seen open", async () => {
+      await seedClosed(120, [60, 119]);
+      listing({ outcome: "failed", calls: 3, err: "socket hang up" }, ["C119"]);
+      const isArchived = vi.spyOn(slack, "isArchived");
+      skipWaits();
+
+      const result = await sweep();
+
+      expect(result).toMatchObject({ reArchived: 2, failed: 0, reArchiveUnchecked: 0 });
+      expect(isArchived).toHaveBeenCalledTimes(120);
+      expect(checkedChannels(isArchived).slice(0, 2)).toEqual(["C119", "C1"]);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          fields: expect.objectContaining({ outcome: "failed", err: "socket hang up" }),
+        }),
+      );
+    });
+
+    it("never makes more than one call per PR in a workspace too big to list", async () => {
+      await seedClosed(120, [110]);
+      const list = listing({ outcome: "page_limit", calls: 60 }, ["C110"]);
+      const isArchived = vi.spyOn(slack, "isArchived");
+      skipWaits();
+
+      const result = await sweep();
+
+      expect(list).toHaveBeenCalledWith(expect.objectContaining({ maxCalls: 60 }));
+      expect(isArchived).toHaveBeenCalledTimes(60);
+      expect(result).toMatchObject({ reArchived: 1, reArchiveUnchecked: 60 });
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          msg: "re-archive sweep left PRs unchecked until the next run",
+          fields: { closed: 120, checked: 60, unchecked: 60, stopping: false },
+        }),
+      );
+    });
+
+    it("waits out a long Retry-After without holding the PR lease, then fixes the channel", async () => {
+      await seedClosed(1, [1]);
+      vi.spyOn(slack, "isArchived").mockRejectedValueOnce(
+        new Retry("Slack rate limited", undefined, 30_000),
+      );
+      let leaseWasFree = false;
+      const waits = skipWaits(async (ms) => {
+        if (ms !== 30_000) return;
+        const claim = await claimPullRequestLifecycle(db, 1001);
+        leaseWasFree = claim !== undefined;
+        if (claim) await releasePullRequestLifecycle(db, claim);
+      });
+
+      const result = await sweep();
+
+      expect(waits).toContain(30_000);
+      expect(leaseWasFree).toBe(true);
+      expect(result).toMatchObject({ reArchived: 1, failed: 0 });
+    });
+
+    it("gives up on a channel that stays rate limited", async () => {
+      await seedClosed(1, [1]);
+      const isArchived = vi
+        .spyOn(slack, "isArchived")
+        .mockRejectedValue(new Retry("Slack rate limited", undefined, 30_000));
+      skipWaits();
+
+      await expect(sweep()).resolves.toMatchObject({ reArchived: 0, failed: 1 });
+      expect(isArchived).toHaveBeenCalledTimes(4);
+    });
+
+    it("stops at once on shutdown while waiting between checks", async () => {
+      await seedClosed(30, [25]);
+      const stopping = new AbortController();
+      const original = slack.isArchived.bind(slack);
+      let calls = 0;
+      vi.spyOn(slack, "isArchived").mockImplementation(async (channel) => {
+        calls += 1;
+        if (calls === 20) setTimeout(() => stopping.abort(), 100);
+        return original(channel);
+      });
+
+      const started = performance.now();
+      const result = await sweep(stopping.signal);
+
+      expect(performance.now() - started).toBeLessThan(2_400);
+      expect(calls).toBe(20);
+      expect(result).toMatchObject({ failed: 0, reArchiveUnchecked: 10 });
+    });
+
+    it("checks nothing after shutdown interrupts the listing", async () => {
+      await seedClosed(101, [1]);
+      const stopping = new AbortController();
+      vi.spyOn(slack, "listOpenChannels").mockImplementation(async () => {
+        stopping.abort();
+        return { open: new Set(["C1"]), outcome: "aborted", calls: 2 };
+      });
+      const isArchived = vi.spyOn(slack, "isArchived");
+
+      const result = await sweep(stopping.signal);
+
+      expect(isArchived).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ reArchived: 0, failed: 0, reArchiveUnchecked: 101 });
+    });
   });
 });

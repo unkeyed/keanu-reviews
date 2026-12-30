@@ -114,12 +114,80 @@ describe("GitHub API fetchers", () => {
     await expect(request).rejects.toMatchObject({ kind: "timeout" });
   });
 
-  it("returns every associated pull request number", async () => {
-    const auth = createAuth();
-    const fetchFn = vi.fn(async () => jsonResponse(200, [{ number: 7 }, { number: 9 }]));
-    const fetchPrs = createPrForShaFetcher(auth, "42", { fetch: fetchFn });
+  const pull = (number: number, state = "open", sha = "abc123") => ({
+    number,
+    state,
+    head: { sha },
+  });
+
+  it("returns only the open pull requests whose head is the commit", async () => {
+    const stacked = Array.from({ length: 27 }, (_, i) => pull(100 + i, "open", `stacked-${i}`));
+    const body = [pull(5, "closed", "merged"), pull(6, "closed"), pull(7), ...stacked, pull(9)];
+    const fetchFn = vi.fn(async () => jsonResponse(200, body));
+    const fetchPrs = createPrForShaFetcher(createAuth(), "42", { fetch: fetchFn });
 
     await expect(fetchPrs("unkeyed/example", "abc123")).resolves.toEqual([7, 9]);
+  });
+
+  it.each([
+    ["not a list", {}],
+    ["a null entry", [null]],
+    ["no number", [{ ...pull(7), number: undefined }]],
+    ["no state", [{ ...pull(7), state: undefined }]],
+    ["no head", [{ ...pull(7), head: null }]],
+    ["no head sha", [{ ...pull(7), head: {} }]],
+  ])("rejects a commit's pull requests with %s, and asks again next time", async (_, body) => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(200, body))
+      .mockResolvedValueOnce(jsonResponse(200, [pull(7)]));
+    const fetchPrs = createPrForShaFetcher(createAuth(), "42", { fetch: fetchFn });
+
+    await expect(fetchPrs("unkeyed/example", "abc123")).rejects.toMatchObject({
+      kind: "invalid_response",
+    });
+    await expect(fetchPrs("unkeyed/example", "abc123")).resolves.toEqual([7]);
+  });
+
+  it("shares one request between concurrent lookups of a commit, for a minute", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const fetchFn = vi.fn(async () => jsonResponse(200, []));
+      const fetchPrs = createPrForShaFetcher(createAuth(), "42", { fetch: fetchFn });
+
+      await Promise.all(Array.from({ length: 50 }, () => fetchPrs("unkeyed/example", "abc123")));
+      vi.advanceTimersByTime(59_000);
+      await fetchPrs("unkeyed/example", "abc123");
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+
+      await fetchPrs("unkeyed/other", "abc123");
+      await fetchPrs("unkeyed/example", "def456");
+      expect(fetchFn).toHaveBeenCalledTimes(3);
+
+      vi.advanceTimersByTime(1_000);
+      await fetchPrs("unkeyed/example", "abc123");
+      expect(fetchFn).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["a dropped connection", () => Promise.reject(new TypeError("fetch failed"))],
+    ["a server error", async () => jsonResponse(502, {})],
+    [
+      "a rate limit",
+      async () => new Response("{}", { status: 403, headers: { "retry-after": "30" } }),
+    ],
+  ])("does not cache %s", async (_, fail) => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(fail)
+      .mockResolvedValueOnce(jsonResponse(200, [pull(7)]));
+    const fetchPrs = createPrForShaFetcher(createAuth(), "42", { fetch: fetchFn });
+
+    await expect(fetchPrs("unkeyed/example", "abc123")).rejects.toThrow();
+    await expect(fetchPrs("unkeyed/example", "abc123")).resolves.toEqual([7]);
   });
 
   it("encodes the owner and repo as separate path segments", async () => {

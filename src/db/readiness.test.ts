@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbReadyCheck } from "./readiness.ts";
 import { createTestDb } from "./testDb.ts";
 
@@ -6,8 +6,23 @@ let testDb: Awaited<ReturnType<typeof createTestDb>>;
 
 beforeAll(async () => {
   testDb = await createTestDb();
-  return () => testDb.client.close();
 });
+
+afterAll(async () => {
+  await testDb?.client.close();
+});
+
+// Keep each destructive schema probe inside its own transaction. A failed
+// readiness query aborts that transaction, so always roll back before reuse.
+async function expectMissingTable(table: string) {
+  await testDb.client.exec("begin");
+  try {
+    await testDb.client.exec(`drop table "${table}"`);
+    await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(new RegExp(table, "i"));
+  } finally {
+    await testDb.client.exec("rollback");
+  }
+}
 
 describe("database readiness", () => {
   it.each([
@@ -16,15 +31,7 @@ describe("database readiness", () => {
     "github_link_confirmations",
     "oauth_state_nonces",
     "slack_user_tokens",
-  ])("rejects a database missing %s", async (table) => {
-    await testDb.client.exec("begin");
-    try {
-      await testDb.client.exec(`drop table "${table}"`);
-      await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(new RegExp(table, "i"));
-    } finally {
-      await testDb.client.exec("rollback");
-    }
-  });
+  ])("rejects a database missing %s", expectMissingTable);
 
   it("rejects a database missing any column of any migrated table", async () => {
     const check = createDbReadyCheck(testDb.db);

@@ -1,7 +1,21 @@
-import { and, asc, eq, gt, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  getTableColumns,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Db, type JobRow, jobs, processedDeliveries } from "#db";
 import { jobPrKeys } from "#events";
+import { hasChannel, laneHasChannel } from "#pr";
 
 export const LEASE_MS = 60_000;
 
@@ -12,10 +26,7 @@ export interface JobInput {
   raw: unknown;
 }
 
-export async function enqueueDeliveryJob(
-  db: Db,
-  input: JobInput,
-): Promise<{ isNew: true; job: JobRow } | { isNew: false }> {
+export async function enqueueDeliveryJob(db: Db, input: JobInput): Promise<{ isNew: boolean }> {
   const marker = db
     .$with("marker")
     .as(
@@ -25,7 +36,7 @@ export async function enqueueDeliveryJob(
         .onConflictDoNothing({ target: processedDeliveries.deliveryId })
         .returning({ deliveryId: processedDeliveries.deliveryId }),
     );
-  const [job] = await db
+  const [inserted] = await db
     .with(marker)
     .insert(jobs)
     .select((qb) =>
@@ -45,13 +56,34 @@ export async function enqueueDeliveryJob(
         })
         .from(marker),
     )
-    .returning();
-  return job ? { isNew: true, job: job as JobRow } : { isNew: false };
+    .returning({ id: jobs.id });
+  return { isNew: inserted !== undefined };
 }
 
 const running = alias(jobs, "running");
 
-export async function claimNextJob(db: Db): Promise<JobRow | undefined> {
+// The payload has the repo name as GitHub spells it, which the indexed lookup needs.
+const claimNeedsChannel = sql<boolean>`exists (
+  select 1 from unnest(${jobs.lanes}) as lane
+  where not ${hasChannel(sql`${jobs.raw} -> 'repository' ->> 'full_name'`, sql`split_part(lane, '#', 2)::int`)}
+)`;
+
+// The same test for every waiting job, written so Postgres can join the backlog to the PRs as sets.
+const noneNeedsChannel = sql`not exists (
+  select 1 from ${jobs} as queued cross join unnest(queued.lanes) as lane
+  where queued.id = ${jobs.id} and queued.status in ('pending', 'processing')
+    and not ${laneHasChannel(sql`lane`)}
+)`;
+
+export type ClaimedJob = JobRow & {
+  /** One of the job's PRs has no channel yet, so whatever the event is, the job may create it. */
+  needsChannel: boolean;
+};
+
+export async function claimNextJob(
+  db: Db,
+  skipNeedsChannel = false,
+): Promise<ClaimedJob | undefined> {
   const now = new Date();
   const leaseExpiredAt = new Date(now.getTime() - LEASE_MS);
   const laneBusy = db
@@ -77,6 +109,7 @@ export async function claimNextJob(db: Db): Promise<JobRow | undefined> {
           ),
         ),
         notExists(laneBusy),
+        skipNeedsChannel ? noneNeedsChannel : undefined,
       ),
     )
     .orderBy(asc(jobs.availableAt), asc(jobs.createdAt))
@@ -86,8 +119,8 @@ export async function claimNextJob(db: Db): Promise<JobRow | undefined> {
     .update(jobs)
     .set({ status: "processing", claimedAt: now, attempts: sql`${jobs.attempts} + 1` })
     .where(eq(jobs.id, next))
-    .returning();
-  return claimed as JobRow | undefined;
+    .returning({ ...getTableColumns(jobs), needsChannel: claimNeedsChannel });
+  return claimed as ClaimedJob | undefined;
 }
 
 const currentClaim = (job: JobRow) =>

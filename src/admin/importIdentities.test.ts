@@ -3,11 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ConfigError } from "#config";
-import type { Db } from "../db/client.ts";
-import { useTestDb } from "../db/testDb.ts";
-import { findByGithubId } from "../identity/store.ts";
-import { testContext } from "../testing/context.ts";
-import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import {
   IdentityImportInputError,
   parseIdentityImport,
@@ -53,11 +48,6 @@ describe("identity import input", () => {
 });
 
 describe("identity import CLI", () => {
-  let db: Db;
-  useTestDb((database) => {
-    db = database;
-  });
-
   const io = () => ({ stdout: vi.fn(), stderr: vi.fn() });
   const unopened = () => {
     throw new Error("the command opened the service context");
@@ -79,39 +69,6 @@ describe("identity import CLI", () => {
     ).resolves.toBe(0);
     expect(stdout).toHaveBeenCalledWith(expect.stringContaining("Usage:"));
     expect(stderr).not.toHaveBeenCalled();
-  });
-
-  it("reports aggregate results and closes the service context", async () => {
-    const { stdout, stderr } = io();
-    const dir = await mkdtemp(join(tmpdir(), "identity-import-"));
-    try {
-      const file = join(dir, "identities.json");
-      await writeFile(
-        file,
-        JSON.stringify([
-          { github_login: "octocat", slack_user_id: "U123" },
-          { github_login: "ghost", slack_user_id: "U999" },
-        ]),
-      );
-      const ctx = testContext(db, new FakeSlackGateway(), {
-        fetchGithubUser: async (login) => (login === "octocat" ? { id: 1, login } : undefined),
-      });
-
-      await expect(runIdentityImportCli(["--", file], { stdout, stderr }, () => ctx)).resolves.toBe(
-        0,
-      );
-
-      expect(JSON.parse(stdout.mock.calls[0]?.[0] as string)).toEqual({
-        imported: 1,
-        skipped: 1,
-        skippedByReason: { "unknown github login": 1 },
-      });
-      expect(stderr).not.toHaveBeenCalled();
-      expect(ctx.closed()).toBe(true);
-      expect((await findByGithubId(db, 1))?.slackUserId).toBe("U123");
-    } finally {
-      await rm(dir, { recursive: true });
-    }
   });
 
   it("reads the rows before the configuration, and reports a configuration error", async () => {

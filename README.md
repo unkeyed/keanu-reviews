@@ -93,13 +93,15 @@ GitHub App webhook  ──►  /webhooks/github  ──►  jobs table  ──�
   a per-PR lane in the process and a database lease across replicas. Jobs for
   different PRs run in parallel (`WORKER_CONCURRENCY`); jobs for one PR run one
   at a time, in arrival order. The queue holds a PR's next job back until its
-  current one finishes, so a burst on one PR never fills the worker's slots.
+  current one finishes, so a burst on one PR never fills the worker's slots. At
+  most four slots go to PRs that have no channel yet, because Slack channel
+  creation is slow and paced, so a burst of new PRs never fills them either.
 - **One-way boundary.** The bot reads GitHub and writes Slack. It never mutates
   GitHub except the opt-in merge comment and cross-model review request.
 
 ## Requirements
 
-- **Node.js 20+** (developed on Node 24) and **pnpm**.
+- **Node.js 22+** (developed on Node 24) and **pnpm 10** (`npm i -g pnpm@10.34.10`, pinned in `package.json`).
 - A **PostgreSQL** database (any Postgres works; the reference deployment uses a
   managed Postgres).
 - A **GitHub App** installed on the org/repos you want mirrored.
@@ -108,8 +110,11 @@ GitHub App webhook  ──►  /webhooks/github  ──►  jobs table  ──�
 
 ## Quick start
 
+For the full CI sequence, run `sh scripts/check.sh` in your development
+environment. See [agent evals](evals/README.md) for Boat and Claude Code replay instructions.
+
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 cp .env.example .env      # fill in the values below
 pnpm db:migrate           # apply schema to DATABASE_URL
 pnpm dev                  # start with reload
@@ -162,7 +167,7 @@ managed host, from its secret store) and are **never written to logs**. See
 | `PULLFROG_CROSS_REVIEW_REPOS` | _(off)_ | Comma-separated `owner/repo` list (case-insensitive) where each new PR gets a Pullfrog review on a different model family (a [GitHub write](#optional-github-writes)). |
 | `THREAD_COMMENTS` | `true` | Thread a review-comment reply under the original comment's Slack message (`false` keeps all comments flat). |
 | `ALLOWED_BOTS` | _(none)_ | Comma-separated bot logins to mirror (e.g. `pullfrog`). |
-| `WORKER_CONCURRENCY` | `4` | Jobs the worker runs at once. Jobs for the same PR always run one at a time. |
+| `WORKER_CONCURRENCY` | `32` | Jobs the worker runs at once. Jobs for the same PR always run one at a time, and at most 4 at once may be for PRs that have no channel yet. |
 | `REMINDER_HOURS` | `12` | Hours a review can be pending before one reminder fires. |
 | `REMINDER_SUPPRESS_APPROVALS` | `1` | Approvals that stop reminders for that PR (reviewers and the channel). |
 | `REMINDER_SCAN_INTERVAL_MS` | `60000` | How often the reminder scanner runs. |
@@ -432,6 +437,7 @@ The service repairs these states without an operator:
 | `pnpm dev` | Run locally with reload. |
 | `pnpm typecheck` | TypeScript check (`tsc --noEmit`). |
 | `pnpm test` | Run the Vitest suite. |
+| `pnpm test:quick` | Run tests that don't directly import the database fixture or PGlite. |
 | `pnpm lint` | Biome lint + format check. |
 | `pnpm format` | Biome format (write). |
 | `pnpm db:generate` / `db:migrate` / `db:push` | Drizzle schema tooling. |
@@ -441,6 +447,10 @@ The service repairs these states without an operator:
 Tests run fully offline against an in-memory Postgres (PGlite) and a fake Slack
 client, so no live credentials are needed. `src/integration.test.ts` exercises the
 full webhook → worker → Slack wiring end to end.
+
+Use `pnpm test:quick` for feedback while editing. It skips database-backed
+files, including integration and worker tests. Run `pnpm test` before handing
+off a change. CI always runs the full suite.
 
 **Project layout:**
 

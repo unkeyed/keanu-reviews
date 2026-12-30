@@ -3,6 +3,7 @@ import {
   type PrState,
   type StateClaim,
   claimFromAction,
+  ignoredReason,
   jobPrKeys,
   nextState,
   parseEvent,
@@ -104,6 +105,9 @@ describe("parseEvent", () => {
     const cases: [string, unknown, string][] = [
       ["ping", { zen: "hi" }, "unknown event"],
       ["installation", null, "unknown event"],
+      ["constructor", { action: "created" }, "unknown event"],
+      ["__proto__", null, "unknown event"],
+      ["toString", {}, "unknown event"],
       ["pull_request_review", { action: "dismissed" }, "unhandled action"],
       ["pull_request_review_comment", { action: "resolved" }, "unhandled action"],
       ["issue_comment", { action: "pinned", issue: { pull_request: {} } }, "unhandled action"],
@@ -115,7 +119,31 @@ describe("parseEvent", () => {
       ],
     ];
     for (const [event, raw, reason] of cases) {
+      expect(ignoredReason(event, raw), event).toBe(reason);
       expect(parseEvent(event, raw), event).toMatchObject({ kind: "ignored", event, reason });
+    }
+  });
+
+  it("leaves full payload validation to the worker", () => {
+    let reads = 0;
+    const raw = {
+      action: "opened",
+      repository,
+      get pull_request() {
+        reads++;
+        return pr;
+      },
+    };
+    expect(ignoredReason("pull_request", raw)).toBeUndefined();
+    expect(reads).toBe(0);
+    expect(parseEvent("pull_request", raw).kind).toBe("pull_request");
+    expect(reads).toBeGreaterThan(0);
+  });
+
+  it("queues malformed envelopes and handled bodies for permanent failure", () => {
+    for (const raw of [{ action: 42 }, { check_run: { status: "completed" } }]) {
+      expect(ignoredReason("check_run", raw)).toBeUndefined();
+      expect(() => parseEvent("check_run", raw)).toThrow(Permanent);
     }
   });
 

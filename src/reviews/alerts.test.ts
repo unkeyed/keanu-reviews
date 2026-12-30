@@ -498,6 +498,31 @@ describe("review requests (U5)", () => {
     expect(alerted?.generation).toBe(held?.generation);
   });
 
+  it("alerts held and new reviewers in request order, skipping those already notified", async () => {
+    const flo = { id: 7, login: "flo" };
+    const sam = { id: 8, login: "sam" };
+    const mel = { id: 9, login: "mel" };
+    const jay = { id: 10, login: "jay" };
+    await handle(deps(), pullRequestEvent(payload()), nextJob());
+    await handle(
+      deps({ fetchCiReadiness: async () => "pending" }),
+      pullRequestEvent(readyPayload({ requested_reviewers: [sam, mel] })),
+      nextJob(),
+    );
+
+    await handle(
+      deps(),
+      pullRequestEvent(readyPayload({ requested_reviewers: [mel, flo, jay, sam] })),
+      nextJob(),
+    );
+    expect(slack.messages.map((m) => m.text)).toEqual([
+      "Review requested from flo",
+      "Review requested from mel",
+      "Review requested from jay",
+      "Review requested from sam",
+    ]);
+  });
+
   it("reads no CI for a push whose reviewers were already alerted", async () => {
     await seedHeadSha();
     await linkFlo();

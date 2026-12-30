@@ -749,6 +749,136 @@ describe("Slack Web API adapter", () => {
     );
   });
 
+  describe("listOpenChannels", () => {
+    const page = (id: string, next: unknown = "") => ({
+      channels: [{ id }],
+      response_metadata: { next_cursor: next },
+    });
+    const rateLimited = (retryAfter: number) => ({
+      code: ErrorCode.RateLimitedError,
+      retryAfter,
+    });
+    const setup = () => {
+      const web = fakeWebApi();
+      const sleep = vi.fn(async (_ms: number, _signal?: AbortSignal) => {});
+      const slack = createSlackGateway("unused", { web, sleep });
+      const waits = () => sleep.mock.calls.map(([ms]) => ms);
+      return { list: web.conversations.list, sleep, slack, waits };
+    };
+
+    it("pages through every open public channel at half the tier 2 rate", async () => {
+      const { list, slack, waits } = setup();
+      list
+        .mockResolvedValueOnce(page("C1", "p2"))
+        .mockResolvedValueOnce({ channels: [], response_metadata: { next_cursor: "p3" } })
+        .mockResolvedValueOnce(page("C3"));
+
+      await expect(slack.listOpenChannels({ maxCalls: 9 })).resolves.toEqual({
+        open: new Set(["C1", "C3"]),
+        outcome: "complete",
+        calls: 3,
+      });
+      expect(waits()).toEqual([6_000, 6_000]);
+      expect(list).toHaveBeenNthCalledWith(2, {
+        cursor: "p2",
+        exclude_archived: true,
+        limit: 999,
+        types: "public_channel",
+      });
+    });
+
+    it("waits out a 429 mid-list and resumes from the same cursor", async () => {
+      const { list, slack, waits } = setup();
+      list
+        .mockResolvedValueOnce(page("C1", "p2"))
+        .mockRejectedValueOnce(rateLimited(42))
+        .mockResolvedValueOnce(page("C2"));
+
+      await expect(slack.listOpenChannels({ maxCalls: 9 })).resolves.toMatchObject({
+        open: new Set(["C1", "C2"]),
+        outcome: "complete",
+        calls: 3,
+      });
+      expect(waits()).toContain(42_000);
+      expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "p2" }));
+    });
+
+    it("retries a page after a dropped connection", async () => {
+      const { list, slack } = setup();
+      list
+        .mockResolvedValueOnce(page("C1", "p2"))
+        .mockRejectedValueOnce(new Error("socket hang up"))
+        .mockResolvedValueOnce(page("C2"));
+
+      await expect(slack.listOpenChannels({ maxCalls: 9 })).resolves.toMatchObject({
+        open: new Set(["C1", "C2"]),
+        outcome: "complete",
+      });
+    });
+
+    it.each<[string, (list: ReturnType<typeof setup>["list"]) => unknown, number]>([
+      ["a connection that stays down", (l) => l.mockRejectedValue(new Error("hang up")), 4],
+      ["a Retry-After beyond two minutes", (l) => l.mockRejectedValue(rateLimited(600)), 2],
+      ["a repeated cursor", (l) => l.mockResolvedValue(page("C2", "p2")), 2],
+      ["a cursor that is not a string", (l) => l.mockResolvedValue(page("C2", 7)), 2],
+      [
+        "a cursor Slack rejects",
+        (l) => l.mockRejectedValue({ data: { error: "invalid_cursor" } }),
+        2,
+      ],
+      ["a page without channels", (l) => l.mockResolvedValue({}), 2],
+      ["a channel without an id", (l) => l.mockResolvedValue({ channels: [{}] }), 2],
+    ])("reports failure, never a complete list, after %s", async (_name, breakList, calls) => {
+      const { list, slack } = setup();
+      list.mockResolvedValueOnce(page("C1", "p2"));
+      breakList(list);
+
+      const result = await slack.listOpenChannels({ maxCalls: 9 });
+
+      expect(result).toMatchObject({ outcome: "failed", calls, err: expect.any(String) });
+      expect(result.open.has("C1")).toBe(true);
+    });
+
+    it("treats an empty list as a failure", async () => {
+      const { slack } = setup();
+      await expect(slack.listOpenChannels({ maxCalls: 9 })).resolves.toMatchObject({
+        outcome: "failed",
+      });
+    });
+
+    it("stops at the call limit, counting rate-limited calls", async () => {
+      const { list, slack } = setup();
+      let n = 0;
+      list.mockImplementation(async () => {
+        n += 1;
+        if (n === 2) throw rateLimited(1);
+        return page(`C${n}`, `p${n}`);
+      });
+
+      await expect(slack.listOpenChannels({ maxCalls: 4 })).resolves.toMatchObject({
+        outcome: "page_limit",
+        calls: 4,
+      });
+      expect(list).toHaveBeenCalledTimes(4);
+    });
+
+    it("stops at once when aborted during a wait", async () => {
+      const web = fakeWebApi();
+      web.conversations.list
+        .mockResolvedValueOnce(page("C1", "p2"))
+        .mockRejectedValue(rateLimited(100));
+      const slack = createSlackGateway("unused", { web });
+      const stopping = new AbortController();
+      setTimeout(() => stopping.abort(), 50);
+
+      const started = performance.now();
+      await expect(
+        slack.listOpenChannels({ maxCalls: 9, signal: stopping.signal }),
+      ).resolves.toMatchObject({ outcome: "aborted", calls: 1 });
+      expect(performance.now() - started).toBeLessThan(2_000);
+    });
+  });
+
   it("rejects malformed channel-list responses instead of misidentifying recovery state", async () => {
     const web = fakeWebApi();
     web.conversations.list.mockResolvedValueOnce({ response_metadata: { next_cursor: "" } });
@@ -926,6 +1056,37 @@ describe("Slack Web API adapter", () => {
     });
     expect(sleep).not.toHaveBeenCalled();
     expect(web.chat).toHaveBeenCalledOnce();
+  });
+
+  it("spaces posts to every channel for a minute after a rate limit, and only then", async () => {
+    const web = fakeWebApi();
+    let clock = 1_000_000;
+    const sleep = async (ms: number) => {
+      clock += ms;
+    };
+    const slack = createSlackGateway("unused", { web, sleep, now: () => clock });
+    const sentAt: number[] = [];
+    const send = async () => {
+      sentAt.push(clock);
+      return { ts: "171234.5678" };
+    };
+    const postToFour = async (group: string) => {
+      sentAt.length = 0;
+      const start = clock;
+      for (const n of [1, 2, 3, 4]) {
+        await postMessage(slack, { channel: `${group}${n}`, text: "hello" });
+      }
+      return sentAt.map((at) => at - start);
+    };
+    web.chat.mockImplementation(send);
+    expect(await postToFour("A")).toEqual([0, 0, 0, 0]);
+
+    web.chat.mockRejectedValueOnce({ code: ErrorCode.RateLimitedError, retryAfter: 30 });
+    await expect(postMessage(slack, { channel: "B", text: "hello" })).rejects.toBeInstanceOf(Retry);
+    expect(await postToFour("C")).toEqual([0, 250, 500, 750]);
+
+    clock += 60_000;
+    expect(await postToFour("D")).toEqual([0, 0, 0, 0]);
   });
 });
 

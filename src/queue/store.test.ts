@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Db, type JobRow, createDb, jobs, processedDeliveries } from "#db";
+import { type Db, type JobRow, createDb, jobs, processedDeliveries, pullRequests } from "#db";
 import { useTestDb } from "../db/testDb.ts";
 import { enqueueTestJob } from "../testing/queue.ts";
 import {
@@ -70,10 +70,11 @@ describe("enqueueDeliveryJob", () => {
       raw: { nested: { list: [1, "two"] } },
     });
 
-    expect(result).toEqual({ isNew: true, job: await row("d-new") });
+    expect(result).toEqual({ isNew: true });
     expect(await db.select().from(processedDeliveries)).toMatchObject([{ deliveryId: "d-new" }]);
     expect(await db.select().from(jobs)).toHaveLength(1);
-    expect(await row("d-new")).toMatchObject({
+    const job = claimed(await row("d-new"));
+    expect(job).toMatchObject({
       id: "d-new",
       deliveryId: "d-new",
       event: "issue_comment",
@@ -83,7 +84,6 @@ describe("enqueueDeliveryJob", () => {
       attempts: 0,
       claimedAt: null,
     });
-    const job = claimed(await row("d-new"));
     expect(job.availableAt.getTime()).toBe(job.createdAt.getTime());
   });
 
@@ -135,6 +135,79 @@ describe("claimNextJob", () => {
     expect(await row("not-yet")).toMatchObject({ status: "pending", attempts: 0 });
   });
 
+  describe("jobs whose PR has no channel yet", () => {
+    const repository = { full_name: "Unkey/API" };
+    const payloads: Record<string, (n: number) => unknown> = {
+      pull_request: (n) => ({ repository, pull_request: { number: n } }),
+      pull_request_review: (n) => ({ repository, pull_request: { number: n } }),
+      pull_request_review_comment: (n) => ({ repository, pull_request: { number: n } }),
+      issue_comment: (n) => ({ repository, issue: { number: n } }),
+      check_run: (n) => ({ repository, check_run: { pull_requests: [{ number: n }] } }),
+    };
+    let queuedJobs = 0;
+    const queue = async (id: string, event: string, raw: unknown) => {
+      await enqueueTestJob(db, { deliveryId: id, event, action: null, raw });
+      const at = new Date(Date.now() - 60_000 + queuedJobs++);
+      await db.update(jobs).set({ availableAt: at, createdAt: at }).where(eq(jobs.id, id));
+    };
+    const pr = (n: number, channelId: string | null) =>
+      db.insert(pullRequests).values({
+        id: `Unkey/API#${n}`,
+        repoFullName: "Unkey/API",
+        number: n,
+        githubPrId: n,
+        channelId,
+        currentState: "pr",
+      });
+
+    it.each(Object.keys(payloads))("marks and holds back %s, whatever its event", async (event) => {
+      await pr(2, null);
+      await pr(3, "C3");
+      await queue("unknown", event, payloads[event]?.(1));
+      await queue("channel-less", event, payloads[event]?.(2));
+      await queue("has-channel", event, payloads[event]?.(3));
+
+      expect(await claimNextJob(db, true)).toMatchObject({
+        id: "has-channel",
+        needsChannel: false,
+      });
+      expect(await claimNextJob(db, true)).toBeUndefined();
+      expect(await claimNextJob(db)).toMatchObject({ id: "unknown", needsChannel: true });
+      expect(await claimNextJob(db)).toMatchObject({ id: "channel-less", needsChannel: true });
+    });
+
+    it("holds back a check run while any of its PRs lacks a channel, and never a job with no PR", async () => {
+      await pr(3, "C3");
+      const check_run = { pull_requests: [{ number: 3 }, { number: 4 }] };
+      await queue("both", "check_run", { repository, check_run });
+      await queue("none", "check_run", { repository, check_run: { pull_requests: [] } });
+
+      expect(await claimNextJob(db, true)).toMatchObject({ id: "none", needsChannel: false });
+      expect(await claimNextJob(db, true)).toBeUndefined();
+      expect(await claimNextJob(db)).toMatchObject({ id: "both", needsChannel: true });
+    });
+
+    it("does not mistake another repo's PR with the same number for this one", async () => {
+      await pr(3, "C3");
+      await queue("other", "issue_comment", {
+        repository: { full_name: "unkey/api-docs" },
+        issue: { number: 3 },
+      });
+      expect(await claimNextJob(db, true)).toBeUndefined();
+      expect(await claimNextJob(db)).toMatchObject({ id: "other", needsChannel: true });
+    });
+
+    it("leaves an expired lease on such a job until it may be claimed", async () => {
+      await queue("crashed", "pull_request", payloads.pull_request?.(1));
+      await claimNextJob(db);
+      const expired = new Date(Date.now() - LEASE_MS - 1);
+      await db.update(jobs).set({ claimedAt: expired }).where(eq(jobs.id, "crashed"));
+
+      expect(await claimNextJob(db, true)).toBeUndefined();
+      expect(await claimNextJob(db)).toMatchObject({ id: "crashed", attempts: 2 });
+    });
+  });
+
   it("marks the claim processing at the current time and counts an attempt", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(now);
@@ -143,7 +216,7 @@ describe("claimNextJob", () => {
     const job = claimed(await claimNextJob(db));
 
     expect(job).toMatchObject({ id: "job", status: "processing", attempts: 1, claimedAt: now });
-    expect(await row("job")).toEqual(job);
+    expect(job).toEqual({ ...(await row("job")), needsChannel: false });
   });
 
   it("orders a lease-expired job among pending ones by its available_at", async () => {
