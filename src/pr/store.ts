@@ -5,6 +5,7 @@ import {
   asc,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNotNull,
@@ -44,6 +45,8 @@ export interface PrSourceInput {
 interface SourceResult {
   row: PrRow;
   sourceAccepted: boolean;
+  /** Another event had already stored this head. A retry of this one does not count. */
+  headKnown: boolean;
 }
 
 export async function applyPullRequestSource(db: Db, input: PrSourceInput): Promise<SourceResult> {
@@ -99,12 +102,24 @@ export async function applyPullRequestSource(db: Db, input: PrSourceInput): Prom
       },
       ...(sourceGuard ? { setWhere: sourceGuard } : {}),
     })
-    .returning();
-  if (row) return { row: row as PrRow, sourceAccepted: true };
+    .returning({
+      ...getTableColumns(pullRequests),
+      // A subquery still sees the row as it was before this statement.
+      headKnown: sql<boolean>`exists (
+        select 1 from ${pullRequests} as before
+        where before.github_pr_id = ${input.githubPrId}
+          and before.head_sha = ${values.headSha}
+          and before.source_arrival_key is distinct from ${values.sourceArrivalKey}
+      )`,
+    });
+  if (row) {
+    const { headKnown, ...stored } = row;
+    return { row: stored as PrRow, sourceAccepted: true, headKnown };
+  }
 
   const existing = await findByGithubPrId(db, input.githubPrId);
   if (!existing) throw new Error(`PR upsert returned no row for GitHub PR ${input.githubPrId}`);
-  return { row: existing, sourceAccepted: false };
+  return { row: existing, sourceAccepted: false, headKnown: false };
 }
 
 export const PULL_REQUEST_LIFECYCLE_LEASE_MS = 5 * 60_000;

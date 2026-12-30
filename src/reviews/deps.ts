@@ -43,6 +43,11 @@ export interface CheckJobs {
   ): Promise<boolean>;
   updateRunningRecheck(pr: PrRow, headSha: string, unfinished: readonly CheckRef[]): Promise<void>;
   cancelRecheck(pr: PrRow, headSha: string, seen: Recheck): Promise<void>;
+  /**
+   * True when no check is likely to register any more: the last event that could start one is over
+   * a minute old, and the repo's checks never reported in the job history. False when unsure.
+   */
+  noneExpected(pr: Pick<PrRow, "repoFullName" | "number">): Promise<boolean>;
 }
 
 export interface ReviewDeps extends PrDeps {

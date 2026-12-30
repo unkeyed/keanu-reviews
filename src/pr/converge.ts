@@ -42,6 +42,8 @@ export interface PrDeps {
 
 export interface ConvergeOutcome {
   accepted: boolean;
+  /** Another event had already stored this snapshot's head. False when unsure. */
+  headKnown: boolean;
   skippedShipped: boolean;
   skippedMergeComment: boolean;
 }
@@ -72,10 +74,16 @@ export async function converge(
       storedUpdatedAt: source.row.sourceUpdatedAt?.toISOString(),
       storedArrivalKey: source.row.sourceArrivalKey,
     });
-    return { accepted: false, skippedShipped: false, skippedMergeComment: false };
+    return {
+      accepted: false,
+      headKnown: false,
+      skippedShipped: false,
+      skippedMergeComment: false,
+    };
   }
   const steps = planChannel(source.row, snapshot, cause, features(deps), claim);
-  return execute(deps, source.row, snapshot, cause, steps);
+  const outcome = await execute(deps, source.row, snapshot, cause, steps);
+  return { ...outcome, headKnown: source.headKnown };
 }
 
 export async function followNewerSnapshot(
@@ -140,6 +148,7 @@ async function execute(
   };
   const outcome: ConvergeOutcome = {
     accepted: true,
+    headKnown: false,
     skippedShipped: false,
     skippedMergeComment: false,
   };

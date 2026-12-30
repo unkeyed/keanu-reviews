@@ -222,6 +222,9 @@ const checkRunPayload = (repo: string, headSha: string, prNumbers: readonly numb
   },
 });
 
+/** How long after a pull request event a check may still be registering. */
+const CHECKS_REGISTER_MS = 60_000;
+
 const recheckId = (pr: { id: string }, headSha: string) => `${RECHECK_ACTION}:${pr.id}@${headSha}`;
 
 const recheckDue = sql`now() + ${RECHECK_AFTER_MS} * interval '1 millisecond'`;
@@ -358,6 +361,31 @@ export function createCheckJobs(db: Db): CheckJobs {
             eq(jobs.deliveryId, seen.version),
           ),
         );
+    },
+
+    async noneExpected(pr) {
+      const [lane] = jobPrKeys("pull_request", {
+        repository: { full_name: pr.repoFullName },
+        pull_request: { number: pr.number },
+      });
+      const repoPrefix = `${pr.repoFullName.toLowerCase()}#`;
+      // A request that is being retried may be the one that first brought this head.
+      const [row] = await db
+        .select({
+          none: sql<boolean>`coalesce(
+            max(${jobs.createdAt}) filter (where ${jobs.action} is distinct from 'review_requested')
+              < now() - ${CHECKS_REGISTER_MS} * interval '1 millisecond'
+            and not bool_or(${jobs.status} = 'pending' and ${jobs.attempts} > 0)
+            and not exists (
+              select 1 from ${jobs} as run
+              where run.event = 'check_run' and exists (
+                select 1 from unnest(run.lanes) as lane where starts_with(lane, ${repoPrefix})
+              )
+            ), false)`,
+        })
+        .from(jobs)
+        .where(and(eq(jobs.event, "pull_request"), sql`${jobs.lanes} && array[${lane}]::text[]`));
+      return row?.none ?? false;
     },
   };
 }
