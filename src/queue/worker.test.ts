@@ -1,11 +1,11 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDispatcher } from "#app";
 import type { JobRow } from "#db";
 import { type Logger, Retry, createLogger, leaseWaitMs } from "#lib";
 import type { Db } from "../db/client.ts";
 import { jobs } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { createGithubEmailFetcher } from "../github/users.ts";
 import { applyPullRequestSource, claimPullRequestLifecycle, prId } from "../pr/store.ts";
 import { keys } from "../slack/catalog.ts";
@@ -38,17 +38,13 @@ const opened = async () => ({
     },
   },
 });
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+useTestDb((database) => {
+  db = database;
 });
 
 afterEach(async () => {
   vi.useRealTimers();
-  await close();
 });
 
 const quiet = () => createLogger("error");
