@@ -53,14 +53,13 @@ export async function converge(
 ): Promise<ConvergeOutcome> {
   const { db, logger } = deps;
   const claim = causeClaim(cause, snapshot);
-  const existing =
-    claim.kind === "asserted" ? undefined : await findByGithubPrId(db, snapshot.githubPrId);
   const arrivalKey = cause.kind === "child" ? undefined : cause.arrivalKey;
   const source = await applyPullRequestSource(db, {
     repoFullName: snapshot.repo,
     number: snapshot.number,
     githubPrId: snapshot.githubPrId,
-    currentState: nextState(existing?.currentState, claim),
+    currentState: nextState(undefined, claim),
+    preserveTerminalState: claim.kind === "open-hint",
     headSha: snapshot.headSha,
     sourceUpdatedAt: new Date(snapshot.updatedAt),
     sourceArrivalKey: arrivalKey,
