@@ -1,20 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Db } from "#db";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { createGithubEmailFetcher } from "../github/users.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { resolveSlackUser } from "./resolve.ts";
 import { findSlackUsersByGithubLogins, upsertIdentity } from "./store.ts";
 
 let db: Db;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+useTestDb((database) => {
+  db = database;
 });
-afterEach(() => close());
 
 describe("findSlackUsersByGithubLogins", () => {
   it("resolves a linked login case-insensitively", async () => {

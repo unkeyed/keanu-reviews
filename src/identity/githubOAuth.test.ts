@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { githubLinkConfirmations, oauthStateNonces } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { createOAuthState } from "../github/oauth.ts";
 import { createGithubOAuthRoute } from "./githubOAuth.ts";
 import { findByGithubId } from "./store.ts";
@@ -14,18 +14,15 @@ const NOW = 1_800_000_000_000;
 const CONFIRMATION_CODE = Buffer.alloc(24, 9).toString("base64url");
 
 let db: Db;
-let close: () => Promise<void>;
 const authenticate = vi.fn(async () => ({ id: 583231, login: "octocat" }));
 
+useTestDb((database) => {
+  db = database;
+});
 beforeEach(async () => {
-  const testDb = await createTestDb();
-  db = testDb.db;
-  close = () => testDb.client.close();
   authenticate.mockReset();
   authenticate.mockResolvedValue({ id: 583231, login: "octocat" });
 });
-
-afterEach(() => close());
 
 function state(teamId = TEAM_ID): string {
   return createOAuthState({
