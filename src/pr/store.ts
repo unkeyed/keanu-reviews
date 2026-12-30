@@ -279,9 +279,14 @@ export async function findById(db: Db, id: string): Promise<PrRow | undefined> {
   return row as PrRow | undefined;
 }
 
-export async function listOpenPullRequestsForReconciliation(db: Db): Promise<PrRow[]> {
-  const rows = await db
-    .select()
+export async function listOpenPullRequestsForReconciliation(db: Db) {
+  return db
+    .select({
+      repoFullName: pullRequests.repoFullName,
+      number: pullRequests.number,
+      githubPrId: pullRequests.githubPrId,
+      id: pullRequests.id,
+    })
     .from(pullRequests)
     .where(
       and(
@@ -293,14 +298,18 @@ export async function listOpenPullRequestsForReconciliation(db: Db): Promise<PrR
       ),
     )
     .orderBy(asc(pullRequests.repoFullName), asc(pullRequests.number));
-  return rows as PrRow[];
 }
 
 const RE_ARCHIVE_LIMIT = 500;
 
-export async function listRecentlyClosedPullRequests(db: Db, since: Date): Promise<PrRow[]> {
-  const rows = await db
-    .select()
+export async function listRecentlyClosedPullRequests(db: Db, since: Date) {
+  return db
+    .select({
+      repoFullName: pullRequests.repoFullName,
+      number: pullRequests.number,
+      githubPrId: pullRequests.githubPrId,
+      channelId: pullRequests.channelId,
+    })
     .from(pullRequests)
     .where(
       and(
@@ -312,7 +321,6 @@ export async function listRecentlyClosedPullRequests(db: Db, since: Date): Promi
     )
     .orderBy(desc(pullRequests.sourceUpdatedAt))
     .limit(RE_ARCHIVE_LIMIT);
-  return rows as PrRow[];
 }
 
 export async function findAllByRepoHeadSha(

@@ -1,3 +1,4 @@
+import type { PullRequestRow } from "#db";
 import { isTerminal, reconcileArrivalKey } from "#events";
 import type { PullRequestSnapshot, PullRequestSnapshotFetcher } from "#github";
 import { RateLimited, errMessage } from "#lib";
@@ -163,7 +164,7 @@ async function reconcile(
 async function fetchWaitingOutShortLimits(
   deps: PrDeps,
   fetchSnapshot: PullRequestSnapshotFetcher,
-  row: PrRow,
+  row: Pick<PullRequestRow, "repoFullName" | "number">,
 ): ReturnType<PullRequestSnapshotFetcher> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -222,7 +223,7 @@ async function reArchiveDriftedChannels(
 
 async function applySnapshot(
   deps: PrDeps,
-  row: PrRow,
+  row: Pick<PullRequestRow, "id" | "repoFullName" | "number" | "githubPrId">,
   fetched: Awaited<ReturnType<PullRequestSnapshotFetcher>>,
   result: ReconciliationSummary,
 ): Promise<void> {
