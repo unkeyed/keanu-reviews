@@ -78,6 +78,12 @@ const noneNeedsChannel = sql`not exists (
     and not ${laneHasChannel(sql`lane`)}
 )`;
 
+/**
+ * A delivery is saved with both times equal, on the database's clock. It is due at once, even
+ * when that clock is ahead of ours. A delay replaces `available_at`, and a retry's is on our clock.
+ */
+const neverDelayed = eq(jobs.availableAt, jobs.createdAt);
+
 export type ClaimedJob = JobRow & {
   /** One of the job's PRs has no channel yet, so whatever the event is, the job may create it. */
   needsChannel: boolean;
@@ -105,7 +111,7 @@ export async function claimNextJob(
     .where(
       and(
         or(
-          and(eq(jobs.status, "pending"), lte(jobs.availableAt, now)),
+          and(eq(jobs.status, "pending"), or(neverDelayed, lte(jobs.availableAt, now))),
           and(
             eq(jobs.status, "processing"),
             or(isNull(jobs.claimedAt), lte(jobs.claimedAt, leaseExpiredAt)),

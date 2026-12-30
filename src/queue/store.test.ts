@@ -10,6 +10,8 @@ import {
   enqueueDeliveryJob,
   failJob,
   pruneJobHistory,
+  releaseJob,
+  rescheduleJob,
   resetFailedJob,
 } from "./store.ts";
 
@@ -124,13 +126,50 @@ describe("claimNextJob", () => {
     await due("later", new Date(now.getTime() - 1_000));
     await due("tie-newer", new Date(now.getTime() - 5_000), new Date(now.getTime() - 2_000));
     await due("tie-older", new Date(now.getTime() - 5_000), new Date(now.getTime() - 9_000));
-    await due("not-yet", new Date(now.getTime() + 1));
+    await due("not-yet", new Date(now.getTime() + 1), now);
 
     const order: string[] = [];
     for (let job = await claimNextJob(db); job; job = await claimNextJob(db)) order.push(job.id);
 
     expect(order).toEqual(["tie-older", "tie-newer", "later"]);
     expect(await row("not-yet")).toMatchObject({ status: "pending", attempts: 0 });
+  });
+
+  describe("when the database clock is ahead of ours", () => {
+    const aheadBy = async (id: string, ms: number) => {
+      const createdAt = claimed(await row(id)).createdAt.getTime();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(createdAt - ms);
+    };
+
+    it("claims new deliveries at once, oldest first", async () => {
+      await enqueue("first");
+      await enqueue("second");
+      await aheadBy("first", 500);
+
+      expect((await claimNextJob(db))?.id).toBe("first");
+      expect((await claimNextJob(db))?.id).toBe("second");
+    });
+
+    it("claims a delivery again at once after its worker hands it back", async () => {
+      await enqueue("handed-back");
+      await aheadBy("handed-back", 500);
+      await releaseJob(db, claimed(await claimNextJob(db)));
+
+      expect(await claimNextJob(db)).toMatchObject({ id: "handed-back", attempts: 1 });
+    });
+
+    it("still holds a retry until its time", async () => {
+      await enqueue("retry");
+      await aheadBy("retry", 500);
+      const retryAt = new Date(Date.now() + 2_000);
+      await rescheduleJob(db, claimed(await claimNextJob(db)), retryAt);
+
+      vi.setSystemTime(retryAt.getTime() - 1);
+      expect(await claimNextJob(db)).toBeUndefined();
+      vi.setSystemTime(retryAt);
+      expect((await claimNextJob(db))?.id).toBe("retry");
+    });
   });
 
   describe("jobs whose PR has no channel yet", () => {
