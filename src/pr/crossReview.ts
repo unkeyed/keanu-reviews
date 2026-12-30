@@ -31,9 +31,10 @@ const REVIEWERS: readonly CrossReviewer[] = [
 ];
 
 const AGENT_HEADING = /^(?:what model was used for the work|agent or tool used)\b/i;
-const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*?))?[ \t#]*$/;
+// The lookarounds pin where the text starts and ends, so a long space run is not retried.
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]+(?![ \t])(.*)(?<![ \t#]))?[ \t#]*$/;
 const HTML_COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
-const PLACEHOLDER = /^\s*[_*]*\s*e\.g\./i;
+const PLACEHOLDER = /^\s*(?:[_*]+\s*)?e\.g\./i;
 
 /** Model families named under the PR template's model heading. */
 export function authoringFamilies(body: string): Set<ModelFamily> {

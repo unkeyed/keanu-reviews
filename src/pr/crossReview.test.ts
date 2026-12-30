@@ -60,6 +60,36 @@ Opus 5.5
     expect(flagFor(template("**e.g. Claude Code**\n\nCodex"))).toBe("--opus");
   });
 
+  it.each([
+    ["## Agent or tool used ##", true],
+    ["  ##\t Agent or tool used # \t#", true],
+    ["##Agent or tool used", false],
+    ["####### Agent or tool used", false],
+    ["## # Agent or tool used", false],
+    ["## \u00a0Agent or tool used", false],
+    ["## Agent or tool used\rnow", false],
+  ])("reads %j as the model heading: %s", (heading, isHeading) => {
+    expect(authoringFamilies(`${heading}\nCodex`).has("codex")).toBe(isHeading);
+  });
+
+  it.each(["##", "## ##", "#######"])("ends the model section at the empty heading %j", (line) => {
+    expect(authoringFamilies(`## Agent or tool used\n${line}\nCodex`)).toEqual(new Set());
+  });
+
+  // One heading is only 2 KB: a cubic pattern would hang the test run on 64 KB instead of failing.
+  const spaces = (length: number) => " ".repeat(length);
+  it.each([
+    ["a long space run", `${spaces(65_536)}x`],
+    ["a heading with a long space run", `# a${spaces(65_536)}b`],
+    ["a heading with a stray carriage return", `# ${spaces(2_048)}a\rb`],
+    ["a heading of many hashes", `${"# ".repeat(32_768)}x`],
+    ["a long emphasis run", `${"_*".repeat(32_768)}x`],
+  ])("reads a model section holding %s without stalling", (_name, line) => {
+    const start = performance.now();
+    authoringFamilies(`## Agent or tool used\n${line}`);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it("ignores model names outside the agent section", () => {
     const body = template("Cursor agent", {
       before: "Inspired by a Claude chat.",

@@ -33,6 +33,10 @@ export function cleanGithubMarkdown(body: string): string {
     .trim();
 }
 
+// `|$` lets one unclosed tag consume the rest, so later tags do not each rescan it.
+const SUMMARY = /<summary>([\s\S]*?)(<\/summary>|$)/gi;
+// `(?!\s)` and `\S` pin where the text starts and ends, so a long space run is not retried.
+const HEADING = /^#{1,6}\s+(?!\s)(.*?\S)?(?:\s+#+)?\s*$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
 
 /**
@@ -43,7 +47,9 @@ const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
  */
 export function githubToMrkdwn(body: string, opts: { quote?: boolean } = {}): string {
   const lines = stripHtmlComments(body)
-    .replace(/<summary>\s*([\s\S]*?)\s*<\/summary>/gi, "\n**$1**\n")
+    .replace(SUMMARY, (whole, text: string, close: string) =>
+      close ? `\n**${text.trim()}**\n` : whole,
+    )
     .split("\n");
   const out: string[] = [];
   let prose: string[] = [];
@@ -80,7 +86,7 @@ function proseLine(line: string): string {
   let text = quoted ? line.slice(quoted[0].length) : line;
   const alert = ALERT.exec(text.trim());
   if (alert?.[1]) text = `**${alert[1][0]?.toUpperCase()}${alert[1].slice(1).toLowerCase()}**`;
-  text = text.replace(/^#{1,6}\s+(.*?)(?:\s+#+)?\s*$/, "**$1**").replace(/^(\s*)[-*+]\s+/, "$1• ");
+  text = text.replace(HEADING, "**$1**").replace(/^(\s*)[-*+]\s+/, "$1• ");
   return `${quoted ? "> " : ""}${withLinks(text)}`;
 }
 

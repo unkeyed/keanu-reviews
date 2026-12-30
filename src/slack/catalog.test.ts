@@ -127,6 +127,24 @@ describe("GitHub body parsing on hostile input", () => {
     extractEmbeddedImages(body);
     expect(performance.now() - start).toBeLessThan(250);
   });
+
+  // Some bodies are only 2 KB: a cubic pattern would hang the test run on 64 KB instead of failing.
+  const spaces = (length: number) => " ".repeat(length);
+  it.each([
+    ...bodies,
+    ["an unclosed summary before a long space run", `<summary>${spaces(2_048)}x`],
+    ["an unclosed summary before many blank lines", `<summary>${"\n".repeat(2_048)}x`],
+    ["a closed summary around a long space run", `<summary>a${spaces(65_536)}b</summary>`],
+    ["unclosed summaries", hostile("<summary>")],
+    ["a heading with a long space run", `# a${spaces(65_536)}b`],
+    ["a quoted heading with a long space run", `> # a${spaces(65_536)}b`],
+    ["a heading with a stray carriage return", `# ${spaces(2_048)}a\rb`],
+    ["a heading of many hashes", hostile("# ", "x")],
+  ])("converts %s to mrkdwn without stalling", (_name, body) => {
+    const start = performance.now();
+    githubToMrkdwn(body);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 });
 
 describe("sanitizeMrkdwn (KTD11)", () => {
@@ -242,6 +260,30 @@ describe("githubToMrkdwn", () => {
     expect(githubToMrkdwn("`**x**` <!channel> [a|b](https://e.com/?q=1&r=2)")).toBe(
       "`**x**` &lt;!channel&gt; <https://e.com/?q=1&amp;r=2|a¦b>",
     );
+  });
+
+  it.each([
+    ["<summary> \n a  b \n </summary>", "*a  b*"],
+    ["<SUMMARY>a</Summary>", "*a*"],
+    ["<summary>$1 $&</summary>", "*$1 $&amp;*"],
+    ["<summary>a</summary><summary> b", "*a*\n b"],
+    ["<summary> a <summary> b </summary>", "*a  b*"],
+  ])("renders the summary %j", (body, expected) => {
+    expect(githubToMrkdwn(body)).toBe(expected);
+  });
+
+  it.each([
+    ["##  a  b  ##", "*a  b*"],
+    ["# a # ##", "*a #*"],
+    ["# a#", "*a#*"],
+    ["# ##", "*##*"],
+    ["# a \r ##", "*a*"],
+    ["# a\rb", "# a\rb"],
+    ["# a\u2028b", "# a\u2028b"],
+    ["#a", "#a"],
+    ["####### a", "####### a"],
+  ])("renders the heading %j", (body, expected) => {
+    expect(githubToMrkdwn(body)).toBe(expected);
   });
 
   it("only links http(s) targets", () => {
