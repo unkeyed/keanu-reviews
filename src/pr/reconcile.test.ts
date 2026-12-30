@@ -334,6 +334,33 @@ describe("closed pull request reconciliation", () => {
     expect(slack.channel("C1")?.archived).toBe(true);
   });
 
+  it("summarizes open PRs and logs missing PRs individually", async () => {
+    const deps = handler();
+    await openPr(1, 101, deps);
+    await openPr(2, 102, deps);
+    await openPr(3, 103, deps);
+    const run = createClosedPullRequestReconciliation(deps, async (_, number) => ({
+      snapshot: number === 3 ? undefined : snapshot(number, 100 + number, { state: "open" }),
+    }));
+
+    events.length = 0;
+    const summary = await run();
+    expect(summary.skipped).toBe(3);
+    expect(summary).not.toHaveProperty("stillOpen");
+    expect(events).toEqual([
+      {
+        level: "info",
+        msg: "pull request reconciliation skipped; GitHub PR not found",
+        fields: expect.objectContaining({ number: 3 }),
+      },
+      {
+        level: "info",
+        msg: "pull request reconciliation finished",
+        fields: { ...summary, stillOpen: 2 },
+      },
+    ]);
+  });
+
   it("leaves a pull request GitHub still reports as open", async () => {
     const deps = handler();
     await openPr(3, 103, deps);
