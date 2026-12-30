@@ -164,18 +164,20 @@ export async function claimReminder(
   return row;
 }
 
-export async function deferReminder(
+export async function deferReminders(
   db: Db,
-  listed: ReminderRow,
+  listed: readonly ReminderRow[],
   availableAt: Date,
   now: Date,
 ): Promise<void> {
+  if (listed.length === 0) return;
+  const pairs = listed.map(({ id, generation }) =>
+    and(eq(reminders.id, id), eq(reminders.generation, generation)),
+  );
   await db
     .update(reminders)
     .set({ status: "pending", claimedAt: null, availableAt })
-    .where(
-      and(eq(reminders.id, listed.id), eq(reminders.generation, listed.generation), claimable(now)),
-    );
+    .where(and(claimable(now), or(...pairs)));
 }
 
 const currentClaim = (claim: ReminderRow) =>

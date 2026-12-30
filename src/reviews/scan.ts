@@ -8,7 +8,7 @@ import {
   type DueReminder,
   cancelReminderClaim,
   claimReminder,
-  deferReminder,
+  deferReminders,
   isReminderClaimCurrent,
   listDueWithContext,
   markReminderSent,
@@ -59,8 +59,9 @@ async function remindPr(deps: ReviewDeps, group: DueGroup, now: Date): Promise<n
     const hold = await holdReason(deps, group.prId, pr);
     if (hold) {
       const until = new Date(now.getTime() + HOLD_MS);
-      for (const { reminder } of group.rows) {
-        await deferReminder(deps.db, reminder, until, now);
+      const reminders = group.rows.map(({ reminder }) => reminder);
+      await deferReminders(deps.db, reminders, until, now);
+      for (const _ of reminders) {
         deps.logger.debug("reminder held", { prId: group.prId, reason: hold, until });
       }
       return 0;

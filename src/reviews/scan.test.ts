@@ -1,11 +1,11 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertIdentity } from "#identity";
 import type { PrId } from "#lib";
 import {
   cancelForReviewer,
   claimReminder,
-  deferReminder,
+  deferReminders,
   listDueWithContext,
   pushReminderDue,
   scheduleReminder,
@@ -28,6 +28,7 @@ import type { ReviewDeps } from "./deps.ts";
 import { scanDue } from "./scan.ts";
 
 let db: Db;
+let client: Awaited<ReturnType<typeof createTestDb>>["client"];
 let slack: FakeSlackGateway;
 let close: () => Promise<void>;
 let clock: number;
@@ -42,6 +43,7 @@ const MONDAY = Date.parse("2026-08-10T00:00:00Z");
 beforeEach(async () => {
   const t = await createTestDb();
   db = t.db;
+  client = t.client;
   close = () => t.client.close();
   slack = new FakeSlackGateway();
   clock = MONDAY;
@@ -451,7 +453,11 @@ describe("reminder scan (U8, R9)", () => {
     await request(other.id, 100);
     advanceHours(HOURS);
 
-    expect((await scan()) + (await scan())).toBe(1);
+    const queries = vi.spyOn(client, "query");
+    expect(await scan()).toBe(0);
+    expect(queries).toHaveBeenCalledTimes(2); // One due list and one update for all 50 reviewers.
+    queries.mockRestore();
+    expect(await scan()).toBe(1);
 
     expect(slack.messages.map((message) => message.channel)).toEqual(["C2"]);
     const held = await rowsOf(PR);
@@ -599,7 +605,41 @@ describe("reminder scan (U8, R9)", () => {
   });
 });
 
-describe("deferReminder", () => {
+describe("deferReminders", () => {
+  it("only defers matching id and generation pairs that are still claimable", async () => {
+    await heldRequest(PR, 7);
+    await heldRequest(PR, 8);
+    await heldRequest(PR, 8);
+    const claimed = await heldRequest(PR, 9);
+    advanceHours(HOURS);
+    const now = new Date(clock);
+    const listed = await listDueWithContext(db, now, BATCH);
+
+    // Reviewer 7 now has the same generation as listed reviewer 8 and is still due.
+    const renewed = await heldRequest(PR, 7, MONDAY);
+    await claimReminder(db, claimed.id, now);
+    await deferReminders(
+      db,
+      listed.map(({ reminder }) => reminder),
+      new Date(clock + HOLD_MS),
+      now,
+    );
+
+    const rows = await rowsOf(PR);
+    expect(rows.find((row) => row.reviewerGithubId === 7)).toEqual(renewed);
+    expect(rows.find((row) => row.reviewerGithubId === 8)?.availableAt.getTime()).toBe(
+      clock + HOLD_MS,
+    );
+    expect(rows.find((row) => row.reviewerGithubId === 9)?.status).toBe("sending");
+  });
+
+  it("leaves due reminders alone for an empty list", async () => {
+    const row = await heldRequest(PR, 7);
+    advanceHours(HOURS);
+    await deferReminders(db, [], new Date(clock + HOLD_MS), new Date(clock));
+    expect(await rowsOf(PR)).toEqual([row]);
+  });
+
   it("does not override a claim taken after the row was listed", async () => {
     await request(PR, 7);
     advanceHours(HOURS);
@@ -608,7 +648,7 @@ describe("deferReminder", () => {
     if (!listed) throw new Error("expected a due reminder");
     await claimReminder(db, listed.reminder.id, now);
 
-    await deferReminder(db, listed.reminder, new Date(clock + HOLD_MS), now);
+    await deferReminders(db, [listed.reminder], new Date(clock + HOLD_MS), now);
 
     const [row] = await rowsOf(PR);
     expect(row?.status).toBe("sending");
@@ -623,7 +663,7 @@ describe("deferReminder", () => {
     if (!listed) throw new Error("expected a due reminder");
     await cancel(PR, 7);
 
-    await deferReminder(db, listed.reminder, new Date(clock + HOLD_MS), now);
+    await deferReminders(db, [listed.reminder], new Date(clock + HOLD_MS), now);
 
     const [row] = await rowsOf(PR);
     expect(row?.status).toBe("cancelled");
