@@ -85,7 +85,14 @@ export function createDb(
   };
   // PgBouncer-style poolers reject statement_timeout as a startup parameter.
   // Set it on the role instead.
-  const options = { max: 10, connect_timeout: 10, socket: openSocket };
+  const options = {
+    max: 10,
+    connect_timeout: 10,
+    // Retires an idle connection before the silence limit cuts it. postgres.js takes it out of the
+    // pool first, so no query is sent on it. A cut one stays in the pool until its close is noticed.
+    idle_timeout: (silenceLimitMs * 2) / 3 / 1000,
+    socket: openSocket,
+  };
   const sql = postgres(databaseUrl, options as postgres.Options<Record<string, never>>);
   skipRollbackOnceClosed(sql);
   const db = drizzle(sql, { schema }) as unknown as Db;

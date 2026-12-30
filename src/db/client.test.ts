@@ -141,6 +141,24 @@ describe("createDb silence limit", () => {
     expect(fake.sockets).toHaveLength(1);
   });
 
+  it("never fails a query sent just as its idle connection runs out", async () => {
+    const fake = await fakePostgres();
+    const failures: unknown[] = [];
+    const idleTimes = [LIMIT_MS * (2 / 3), LIMIT_MS].flatMap((ms) => [ms - 1, ms, ms + 1]);
+    await Promise.all(
+      idleTimes.flatMap((ms) =>
+        Array.from({ length: 10 }, async () => {
+          const db = connect(fake.url);
+          for (let round = 0; round < 4; round++) {
+            await db.execute("select 1").catch((err) => failures.push(err.cause));
+            await sleep(ms);
+          }
+        }),
+      ),
+    );
+    expect(failures).toEqual([]);
+  });
+
   it("still applies after postgres.js strips the socket's listeners to start TLS", async () => {
     const fake = await fakePostgres();
     const db = connect(`${fake.url}?sslmode=require`);
