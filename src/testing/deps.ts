@@ -1,6 +1,7 @@
 import type { HandlerDeps } from "#app";
 import type { Db } from "#db";
 import { createLogger, systemClock } from "#lib";
+import { createCheckJobs } from "#queue";
 import type { FakeSlackGateway } from "./fakeSlack.ts";
 
 export function handlerDeps(
@@ -22,6 +23,7 @@ export function handlerDeps(
     }),
     fetchApprovalCount: async () => 0,
     fetchPrForSha: async () => [],
+    checkJobs: createCheckJobs(db),
     reminderHours: 12,
     reminderWindow: { startHour: 0, endHour: 0, timeZone: "UTC" },
     suppressApprovals: 1,

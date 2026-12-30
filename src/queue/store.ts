@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import {
   and,
   asc,
   eq,
   getTableColumns,
   gt,
+  inArray,
   isNotNull,
   isNull,
   lt,
@@ -14,8 +16,9 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Db, type JobRow, jobs, processedDeliveries } from "#db";
-import { jobPrKeys } from "#events";
+import { type CheckRef, RECHECK_ACTION, jobPrKeys } from "#events";
 import { hasChannel, laneHasChannel } from "#pr";
+import { type CheckJobs, RECHECK_AFTER_MS } from "#reviews";
 
 export const LEASE_MS = 60_000;
 
@@ -204,4 +207,157 @@ export async function pruneJobHistory(
     )
     .returning({ deliveryId: processedDeliveries.deliveryId });
   return { jobs: deletedJobs.length, deliveries: deletedDeliveries.length };
+}
+
+const WAITING_CHECKS_LIMIT = 500;
+// Keeps the row small. Waiting for fewer runs than are unfinished only means listing sooner.
+const UNFINISHED_LIMIT = 200;
+
+const checkRunPayload = (repo: string, headSha: string, prNumbers: readonly number[]) => ({
+  repository: { full_name: repo },
+  check_run: {
+    status: "completed",
+    head_sha: headSha,
+    pull_requests: prNumbers.map((number) => ({ number })),
+  },
+});
+
+const recheckId = (pr: { id: string }, headSha: string) => `${RECHECK_ACTION}:${pr.id}@${headSha}`;
+
+const recheckDue = sql`now() + ${RECHECK_AFTER_MS} * interval '1 millisecond'`;
+
+const newVersion = () => `${RECHECK_ACTION}:${randomUUID()}`;
+
+/** A newer run of the same check also ends the wait for the one it replaced. */
+const replaces = (done: CheckRef, run: CheckRef) =>
+  done.id === run.id || (run.name !== undefined && done.name?.trim() === run.name);
+
+const recheckPayload = (
+  pr: { repoFullName: string; number: number },
+  headSha: string,
+  unfinished: readonly CheckRef[],
+) => ({
+  action: RECHECK_ACTION,
+  ...checkRunPayload(pr.repoFullName, headSha, [pr.number]),
+  unfinished: unfinished.slice(0, UNFINISHED_LIMIT),
+});
+
+export function createCheckJobs(db: Db): CheckJobs {
+  return {
+    async waiting({ repo, headSha, prNumbers }) {
+      const lanes = jobPrKeys("check_run", checkRunPayload(repo, headSha, prNumbers));
+      const rows = await db
+        .select({
+          jobId: jobs.id,
+          id: sql<string | null>`${jobs.raw}->'check_run'->>'id'`,
+          name: sql<string | null>`${jobs.raw}->'check_run'->>'name'`,
+        })
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.status, "pending"),
+            eq(jobs.event, "check_run"),
+            sql`${jobs.action} is distinct from ${RECHECK_ACTION}`,
+            sql`${jobs.lanes} = ${sql.param(lanes)}::text[]`,
+            sql`${jobs.raw}->'check_run'->>'head_sha' = ${headSha}`,
+            sql`${jobs.raw}->'repository'->>'full_name' = ${repo}`,
+          ),
+        )
+        .limit(WAITING_CHECKS_LIMIT);
+      return rows.map(({ jobId, id, name }) => ({
+        jobId,
+        run: id ? { id: Number(id), name: name ?? undefined } : undefined,
+      }));
+    },
+
+    async finish(waiting) {
+      if (waiting.length === 0) return;
+      const ids = waiting.map(({ jobId }) => jobId);
+      await db
+        .update(jobs)
+        .set({ status: "done", raw: null, claimedAt: null })
+        .where(and(inArray(jobs.id, ids), eq(jobs.status, "pending")));
+    },
+
+    async settle(pr, headSha, finished) {
+      const queued = and(eq(jobs.id, recheckId(pr, headSha)), eq(jobs.status, "pending"));
+      // Goes round again only when another worker changed the row in between.
+      for (;;) {
+        const [row] = await db
+          .select({ raw: jobs.raw, version: jobs.deliveryId })
+          .from(jobs)
+          .where(queued);
+        if (!row) return undefined;
+        const before = (row.raw as { unfinished: CheckRef[] }).unfinished;
+        if (before.length === 0) return { unfinished: [], version: row.version };
+        const unfinished = before.filter((run) => !finished.some((done) => replaces(done, run)));
+        const version = newVersion();
+        const written = await db
+          .update(jobs)
+          .set({
+            deliveryId: version,
+            raw: recheckPayload(pr, headSha, unfinished),
+            attempts: 0,
+            // Only ever sooner: a steady stream of events must not keep pushing it back.
+            availableAt: sql`least(${jobs.availableAt}, ${recheckDue})`,
+          })
+          .where(and(queued, eq(jobs.deliveryId, row.version)))
+          .returning({ id: jobs.id });
+        if (written.length > 0) return { unfinished, version };
+      }
+    },
+
+    async scheduleRecheck(pr, headSha, unfinished, replacing) {
+      const raw = recheckPayload(pr, headSha, unfinished);
+      const rows = await db
+        .insert(jobs)
+        .values({
+          id: recheckId(pr, headSha),
+          deliveryId: newVersion(),
+          event: "check_run",
+          action: RECHECK_ACTION,
+          raw,
+          availableAt: recheckDue,
+          lanes: jobPrKeys("check_run", raw),
+        })
+        .onConflictDoUpdate({
+          target: jobs.id,
+          set: {
+            deliveryId: sql`excluded.delivery_id`,
+            raw: sql`excluded.raw`,
+            status: "pending",
+            attempts: 0,
+            claimedAt: null,
+            availableAt: sql`case when ${jobs.status} = 'pending'
+              then least(${jobs.availableAt}, excluded.available_at) else excluded.available_at end`,
+          },
+          setWhere: or(
+            inArray(jobs.status, ["done", "failed"]),
+            and(eq(jobs.status, "pending"), eq(jobs.deliveryId, replacing?.version ?? "")),
+          ),
+        })
+        .returning({ id: jobs.id });
+      return rows.length > 0;
+    },
+
+    async updateRunningRecheck(pr, headSha, unfinished) {
+      await db
+        .update(jobs)
+        .set({ raw: recheckPayload(pr, headSha, unfinished) })
+        .where(and(eq(jobs.id, recheckId(pr, headSha)), eq(jobs.status, "processing")));
+    },
+
+    async cancelRecheck(pr, headSha, seen) {
+      await db
+        .update(jobs)
+        .set({ status: "done", raw: null })
+        .where(
+          and(
+            eq(jobs.id, recheckId(pr, headSha)),
+            eq(jobs.status, "pending"),
+            eq(jobs.deliveryId, seen.version),
+          ),
+        );
+    },
+  };
 }

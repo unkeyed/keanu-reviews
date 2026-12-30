@@ -260,6 +260,27 @@ describe("GitHub API fetchers", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it("names the unfinished runs, but not when the list was cut short", async () => {
+    const page = (total: number) =>
+      createCiReadinessFetcher(createAuth(), "42", {
+        fetch: async () =>
+          jsonResponse(200, {
+            total_count: total,
+            check_runs: [
+              { id: 1, name: "test", status: "completed", conclusion: "success" },
+              { id: 2, name: "lint", status: "in_progress", conclusion: null },
+            ],
+          }),
+      });
+    const onUnfinished = vi.fn();
+    await expect(page(2)("unkey/api", "abc123", onUnfinished)).resolves.toBe("pending");
+    expect(onUnfinished.mock.calls).toEqual([[[{ id: 2, name: "lint" }]]]);
+
+    onUnfinished.mockClear();
+    await expect(page(5000)("unkey/api", "abc123", onUnfinished)).resolves.toBe("pending");
+    expect(onUnfinished).not.toHaveBeenCalled();
+  });
+
   it("treats a commit with no check runs as absent", async () => {
     const auth = createAuth();
     const fetchFn = vi.fn(async () => jsonResponse(200, { total_count: 0, check_runs: [] }));

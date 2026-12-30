@@ -418,6 +418,9 @@ The service repairs these states without an operator:
   the reminder scan instead of a reminder. A reminder that ran out of attempts
   does not block the next request. A failed Slack profile read falls back to the
   GitHub login.
+- **Check runs.** While other checks on the commit are unfinished, a completed one
+  is not looked up on GitHub. A queued re-check lists them within a minute, so a
+  lost webhook delays an alert instead of losing it.
 - **Rate limits.** A GitHub rate limit retries the job at GitHub's reset time
   (at most 15 minutes).
 - **Stuck work.** A job handler that runs past 100 seconds is stopped and retried.
