@@ -5,6 +5,7 @@ import { upsertIdentity } from "#identity";
 import type { Db } from "../db/client.ts";
 import { createTestDb } from "../db/testDb.ts";
 import type { CiReadiness } from "../github/ci.ts";
+import { createPrForShaFetcher } from "../github/users.ts";
 import { applyPullRequestSource, setChannel } from "../pr/store.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { type CheckRunPayload, checkRunEvent, pullRequestEvent } from "../testing/events.ts";
@@ -309,5 +310,70 @@ describe("CI events release review alerts", () => {
     ci = "pending";
     await handleCheckRun(deps(), checkRunEvent(payload({ id: 101, conclusion: "success" })));
     expect(slack.invites).toHaveLength(0);
+  });
+
+  describe("when a check run names no PR", () => {
+    let onGithub: { number: number; state: string; head: { sha: string } }[];
+    let lookups: number;
+    let fetchPrForSha: HandlerDeps["fetchPrForSha"];
+    beforeEach(() => {
+      onGithub = [];
+      lookups = 0;
+      fetchPrForSha = createPrForShaFetcher(
+        { getToken: async () => "token", invalidate: () => {} },
+        "42",
+        {
+          fetch: async () => {
+            lookups += 1;
+            return Response.json(onGithub);
+          },
+        },
+      );
+    });
+    const checkCompletes = (headSha = "sha-1") =>
+      handleCheckRun(deps({ fetchPrForSha }), checkRunEvent(payload({ head_sha: headSha })));
+
+    it("ignores CI on main for a merged PR it never tracked, with one lookup", async () => {
+      onGithub = [{ number: 99, state: "closed", head: { sha: "feature-sha" } }];
+      for (let i = 0; i < 10; i++) await checkCompletes("merge-sha");
+      expect(lookups).toBe(1);
+      expect(slack.messages).toHaveLength(0);
+    });
+
+    it("alerts for a PR opened after its commit was looked up and had none", async () => {
+      await checkCompletes();
+      onGithub = [{ number: 1, state: "open", head: { sha: "sha-1" } }];
+      await checkCompletes();
+      expect(lookups).toBe(1);
+
+      await requestReview();
+      expect(slack.invites).toHaveLength(1);
+    });
+
+    it("alerts from the last check when that PR's request was held by pending CI", async () => {
+      await checkCompletes();
+      ci = "pending";
+      await requestReview();
+      expect(slack.invites).toHaveLength(0);
+
+      ci = "passing";
+      await checkCompletes();
+      expect(slack.invites).toHaveLength(1);
+      expect(lookups).toBe(1);
+    });
+
+    it("retries for an open fork PR until its head is stored, then alerts", async () => {
+      onGithub = [{ number: 1, state: "open", head: { sha: "sha-1" } }];
+      await upsertIdentity(db, {
+        githubUserId: 7,
+        githubLogin: "flo",
+        slackUserId: "U7",
+        source: "self-link",
+      });
+      await expect(checkCompletes()).rejects.toThrow("PR channel is not ready");
+      await seedPr("sha-1");
+      await checkCompletes();
+      expect(slack.invites).toHaveLength(1);
+    });
   });
 });
