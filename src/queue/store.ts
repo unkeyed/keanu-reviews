@@ -84,9 +84,27 @@ const noneNeedsChannel = sql`not exists (
  */
 const neverDelayed = eq(jobs.availableAt, jobs.createdAt);
 
+/**
+ * Another process was claiming an earlier job of the same PR at this very moment: its row was
+ * locked, so this claim passed over it, and this snapshot does not show it as running yet. Any
+ * other claim would have taken that job first, as it is due and touches no PR that this one does not.
+ * Names are spelled out because drizzle drops the table from columns in `returning`.
+ */
+const claimOvertook = (now: Date) => sql<boolean>`exists (
+  select 1 from jobs as earlier
+  where (earlier.status = 'processing' or (earlier.status = 'pending' and
+      (earlier.available_at = earlier.created_at
+        or earlier.available_at <= ${now.toISOString()}::timestamptz)))
+    and earlier.lanes && jobs.lanes and earlier.lanes <@ jobs.lanes
+    and (earlier.available_at, earlier.created_at, earlier.id)
+      < (jobs.available_at, jobs.created_at, jobs.id)
+)`;
+
 export type ClaimedJob = JobRow & {
   /** One of the job's PRs has no channel yet, so whatever the event is, the job may create it. */
   needsChannel: boolean;
+  /** An earlier job of the same PR is starting in another process, so this one must go back. */
+  overtook: boolean;
 };
 
 export async function claimNextJob(
@@ -128,7 +146,11 @@ export async function claimNextJob(
     .update(jobs)
     .set({ status: "processing", claimedAt: now, attempts: sql`${jobs.attempts} + 1` })
     .where(eq(jobs.id, next))
-    .returning({ ...getTableColumns(jobs), needsChannel: claimNeedsChannel });
+    .returning({
+      ...getTableColumns(jobs),
+      needsChannel: claimNeedsChannel,
+      overtook: claimOvertook(now),
+    });
   return claimed as ClaimedJob | undefined;
 }
 

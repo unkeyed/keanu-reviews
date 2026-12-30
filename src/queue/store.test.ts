@@ -170,6 +170,17 @@ describe("claimNextJob", () => {
       vi.setSystemTime(retryAt);
       expect((await claimNextJob(db))?.id).toBe("retry");
     });
+
+    it("does not mistake a retry that is not due yet for a job starting elsewhere", async () => {
+      const raw = { repository: { full_name: "unkey/api" }, pull_request: { number: 1 } };
+      await enqueue("retry", raw);
+      await enqueue("newer", raw);
+      await aheadBy("retry", 5_000);
+      const retryAt = new Date(Date.now() + 2_000);
+      await rescheduleJob(db, claimed(await claimNextJob(db)), retryAt);
+
+      expect(await claimNextJob(db)).toMatchObject({ id: "newer", overtook: false });
+    });
   });
 
   describe("jobs whose PR has no channel yet", () => {
@@ -253,7 +264,7 @@ describe("claimNextJob", () => {
     const job = claimed(await claimNextJob(db));
 
     expect(job).toMatchObject({ id: "job", status: "processing", attempts: 1, claimedAt: now });
-    expect(job).toEqual({ ...(await row("job")), needsChannel: false });
+    expect(job).toEqual({ ...(await row("job")), needsChannel: false, overtook: false });
   });
 
   it("orders a lease-expired job among pending ones by its available_at", async () => {

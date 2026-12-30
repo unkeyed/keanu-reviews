@@ -38,6 +38,9 @@ export const HANDLER_TIMEOUT_MS = MESSAGE_LEASE_MS - RENEW_EVERY_MS;
  */
 export const MAX_NEEDS_CHANNEL = 4;
 
+/** By the next try the other process's claim shows. If it never does, the PR's lease decides. */
+const CLAIM_TRIES = 5;
+
 const IDLE_MIN_MS = 1_000;
 const IDLE_MAX_MS = 5_000;
 
@@ -180,7 +183,11 @@ export function createWorker(
     draining = NEVER,
     skipNeedsChannel = false,
   ): Promise<Claimed | undefined> => {
-    const job = await claimNextJob(db, skipNeedsChannel);
+    let job = await claimNextJob(db, skipNeedsChannel);
+    for (let tries = 1; job?.overtook && tries < CLAIM_TRIES; tries++) {
+      await releaseJob(db, job);
+      job = await claimNextJob(db, skipNeedsChannel);
+    }
     if (!job) return undefined;
     return {
       needsChannel: job.needsChannel,
