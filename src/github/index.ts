@@ -20,7 +20,7 @@ export {
   type PullRequestSnapshotFetcher,
 } from "./pullRequestSnapshot.ts";
 export { createGithubAttachmentMirror, type ImageEmbedder } from "./attachments.ts";
-export type { PrForShaFetcher } from "./ci.ts";
+export type { PrForShaFetcher, UnfinishedRuns } from "./ci.ts";
 export { createPrCommenter, type PrCommenter } from "./comments.ts";
 export { shouldSkipActor } from "./actors.ts";
 export {

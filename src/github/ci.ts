@@ -39,13 +39,22 @@ function latestRuns(runs: CiCheckRun[]): CiCheckRun[] {
 
 const isUnfinished = (run: CiCheckRun) => run.status !== "completed" || run.conclusion === null;
 
-/** The runs a commit still waits for: only the latest run of each check counts. */
-export function unfinishedRuns(runs: CiCheckRun[]): CheckRef[] {
-  return latestRuns(runs).flatMap((run) =>
-    isUnfinished(run) && run.id !== undefined
-      ? [{ id: run.id, name: run.name?.trim() || undefined }]
-      : [],
-  );
+export interface UnfinishedRuns {
+  /** What the commit still waits for: only the latest run of each check counts. */
+  latest: CheckRef[];
+  /** Unfinished too, but another run of the same check looks newer. */
+  superseded: CheckRef[];
+}
+
+export function unfinishedRuns(runs: CiCheckRun[]): UnfinishedRuns {
+  const latest = new Set(latestRuns(runs));
+  const refs = (isLatest: boolean) =>
+    runs.flatMap((run) =>
+      latest.has(run) === isLatest && isUnfinished(run) && run.id !== undefined
+        ? [{ id: run.id, name: run.name?.trim() || undefined }]
+        : [],
+    );
+  return { latest: refs(true), superseded: refs(false) };
 }
 
 export function classifyCiReadiness(runs: CiCheckRun[]): CiReadiness {

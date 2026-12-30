@@ -31,7 +31,11 @@ let close: () => Promise<void>;
 let slack: FakeSlackGateway;
 let pr: PrRow;
 let github: Map<number, Run>;
+/** What GitHub's list still shows for runs whose completion it has not caught up with. */
+let stale: Map<number, Run>;
 let listings: number;
+/** Runs beyond the pages the app reads. */
+let unread: number;
 let reviewers: { id: number; login: string }[];
 let githubDown: boolean;
 let deliveries: number;
@@ -42,7 +46,9 @@ beforeEach(async () => {
   close = () => t.client.close();
   slack = new FakeSlackGateway();
   github = new Map();
+  stale = new Map();
   listings = 0;
+  unread = 0;
   reviewers = [{ id: 7, login: "flo" }];
   githubDown = false;
   deliveries = 0;
@@ -81,6 +87,12 @@ function finish(id: number, conclusion = "success", minute = id): void {
   github.set(id, { ...run, status: "completed", conclusion, completed_at: at(minute) });
 }
 
+/** GitHub finishes the run and sends its webhook, but its list still shows the run unfinished. */
+function finishUnlisted(id: number): void {
+  stale.set(id, github.get(id) as Run);
+  finish(id);
+}
+
 async function webhook(id: number, prNumbers = [1], sha = SHA): Promise<string> {
   const deliveryId = `d-${++deliveries}`;
   await enqueueDeliveryJob(db, {
@@ -110,7 +122,8 @@ const deps = (over: Partial<HandlerDeps> = {}) =>
         fetch: (async () => {
           if (githubDown) throw new Error("GitHub is down");
           listings += 1;
-          return Response.json({ total_count: github.size, check_runs: [...github.values()] });
+          const runs = [...github.values()].map((run) => stale.get(run.id) ?? run);
+          return Response.json({ total_count: runs.length + unread, check_runs: runs });
         }) as typeof fetch,
       },
     ),
@@ -400,5 +413,231 @@ describe("the queued re-check", () => {
     const many = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1 }));
     await checkJobs.scheduleRecheck(pr, SHA, many, undefined);
     expect((await checkJobs.settle(pr, SHA, []))?.unfinished).toHaveLength(200);
+  });
+});
+
+describe("a completion GitHub's list does not show yet", () => {
+  it("is looked for twice within seconds and after a minute, and alerts only once it is listed", async () => {
+    start(1);
+    finishUnlisted(1);
+    const id = await webhook(1);
+    const w = worker();
+    await drainQueue(w);
+    expect(Math.round(secondsUntil(await job(id)))).toBe(2);
+    expect(Math.round(secondsUntil(await recheck()))).toBe(60);
+
+    await pass(2);
+    await drainQueue(w);
+    expect(listings).toBe(2);
+    expect(Math.round(secondsUntil(await job(id)))).toBe(6);
+    expect(Math.round(secondsUntil(await recheck()))).toBe(58);
+
+    await pass(6);
+    await drainQueue(w);
+    expect(listings).toBe(3);
+    expect((await job(id)).status).toBe("done");
+    expect(await recheck()).toMatchObject({ status: "pending", attempts: 0 });
+    expect(Math.round(secondsUntil(await recheck()))).toBe(52);
+    expect(alerts()).toBe(0);
+
+    stale.clear();
+    await pass(52);
+    await drainQueue(w);
+    expect(alerts()).toBe(1);
+  });
+
+  it("leaves the re-check's own waits and last look as they were if it is never listed", async () => {
+    start(1);
+    finishUnlisted(1);
+    await webhook(1);
+    const w = worker();
+    await drainQueue(w);
+    for (const seconds of [2, 6]) {
+      await pass(seconds);
+      await drainQueue(w);
+    }
+    const waits: number[] = [];
+    for (;;) {
+      const next = await recheck();
+      if (next.status !== "pending") break;
+      waits.push(Math.round(secondsUntil(next)));
+      await pass(300);
+      await drainQueue(w);
+    }
+    expect(waits).toEqual([52, 120, 240, 300, 300, 300]);
+    expect(listings).toBe(9);
+    expect(alerts()).toBe(0);
+  });
+
+  it("is found by a fresh process, and alerts once", async () => {
+    start(1);
+    finishUnlisted(1);
+    await webhook(1);
+    await drainQueue(worker());
+    stale.clear();
+    await pass(2);
+    const [a, b] = [worker(), worker()];
+    await Promise.all([drainQueue(a), drainQueue(b)]);
+    await pass(60);
+    await drainQueue(a);
+    expect(alerts()).toBe(1);
+    expect((await recheck()).status).toBe("done");
+  });
+
+  it("costs no extra look while another check is really running", async () => {
+    for (const id of [1, 2]) start(id);
+    finishUnlisted(1);
+    const id = await webhook(1);
+    const w = worker();
+    await drainQueue(w);
+    expect((await job(id)).status).toBe("done");
+    await pass(30);
+    await drainQueue(w);
+    expect(listings).toBe(1);
+  });
+
+  it("counts the completions that needed no listing of their own", async () => {
+    for (const id of [1, 2, 3]) start(id);
+    const w = worker();
+    const ids: string[] = [];
+    for (const id of [1, 2, 3]) {
+      finishUnlisted(id);
+      ids.push(await webhook(id));
+      await drainQueue(w);
+    }
+    expect(listings).toBe(2);
+    stale.clear();
+    await pass(2);
+    await drainQueue(w);
+    expect(listings).toBe(3);
+    expect(alerts()).toBe(1);
+    for (const id of ids) expect((await job(id)).status).toBe("done");
+  });
+
+  it("is looked for once for a whole batch of completions", async () => {
+    const all = [1, 2, 3, 4, 5];
+    for (const id of all) start(id);
+    for (const id of all) finishUnlisted(id);
+    for (const id of all) await webhook(id);
+    const w = worker();
+    await drainQueue(w);
+    expect(listings).toBe(1);
+    await pass(2);
+    await drainQueue(w);
+    expect(listings).toBe(2);
+    stale.clear();
+    await pass(6);
+    await drainQueue(w);
+    expect(listings).toBe(3);
+    expect(alerts()).toBe(1);
+  });
+
+  it("stops looking when the check was started again meanwhile", async () => {
+    start(1, "test", 0);
+    finishUnlisted(1);
+    const id = await webhook(1);
+    const w = worker();
+    await drainQueue(w);
+    stale.clear();
+    start(2, "test", 5);
+    await pass(2);
+    await drainQueue(w);
+    expect((await job(id)).status).toBe("done");
+    expect((await recheck()).raw).toMatchObject({ unfinished: [{ id: 2 }] });
+    expect(alerts()).toBe(0);
+
+    finish(2, "success", 6);
+    await webhook(2);
+    await drainQueue(w);
+    expect(alerts()).toBe(1);
+  });
+
+  it("is looked for when a failed run of the same check looks newer than the one that passed", async () => {
+    start(1, "test", 1);
+    start(2, "test", 0);
+    finish(1, "failure", 5);
+    finishUnlisted(2);
+    github.set(2, { ...(github.get(2) as Run), completed_at: at(6) });
+    await webhook(2);
+    const w = worker();
+    await drainQueue(w);
+    expect(alerts()).toBe(0);
+    stale.clear();
+    await pass(2);
+    await drainQueue(w);
+    expect(alerts()).toBe(1);
+  });
+
+  it("is not looked for when the list was cut short", async () => {
+    start(1);
+    finishUnlisted(1);
+    unread = 5_000;
+    const id = await webhook(1);
+    await drainQueue(worker());
+    expect((await job(id)).status).toBe("done");
+    expect(await rechecks()).toHaveLength(0);
+  });
+
+  it("is looked for though a fork's completions overlapped and one saved an older list", async () => {
+    for (const id of [1, 2]) start(id);
+    const { checkJobs, fetchCiReadiness } = deps();
+    let settled = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const w = worker({
+      fetchCiReadiness: async (...args) => {
+        const readiness = await fetchCiReadiness(...args);
+        await held;
+        return readiness;
+      },
+      checkJobs: {
+        ...checkJobs,
+        settle: async (...args) => {
+          const queued = await checkJobs.settle(...args);
+          settled += 1;
+          return queued;
+        },
+      },
+    });
+    finishUnlisted(1);
+    await webhook(1, []);
+    const first = await w.claim();
+    await vi.waitFor(() => expect(listings).toBe(1));
+    finishUnlisted(2);
+    await webhook(2, []);
+    const second = await w.claim();
+    await vi.waitFor(() => expect(settled).toBe(2));
+    release();
+    await Promise.all([first?.settled, second?.settled]);
+
+    stale.clear();
+    await pass(2);
+    await drainQueue(w);
+    expect(alerts()).toBe(1);
+  });
+
+  it("reads a re-check queued by a version that kept no reported runs", async () => {
+    for (const id of [1, 2]) start(id);
+    const w = worker();
+    finish(1);
+    await webhook(1);
+    await drainQueue(w);
+    await db
+      .update(jobs)
+      .set({ raw: sql`${jobs.raw} - 'reported'` })
+      .where(eq(jobs.action, "recheck"));
+    finish(2);
+    await webhook(2);
+    await drainQueue(w);
+    expect(alerts()).toBe(1);
+  });
+
+  it("remembers a bounded number of reported runs", async () => {
+    const { checkJobs } = deps();
+    const many = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1 }));
+    await checkJobs.scheduleRecheck(pr, SHA, [], undefined, many);
+    expect((await checkJobs.settle(pr, SHA, []))?.reported).toHaveLength(200);
   });
 });

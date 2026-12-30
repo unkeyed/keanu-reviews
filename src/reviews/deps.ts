@@ -21,6 +21,8 @@ export interface WaitingCheck {
  */
 export interface Recheck {
   unfinished: CheckRef[];
+  /** Runs whose completion reached us, though a listing may still show them unfinished. */
+  reported: CheckRef[];
   /** Changes with the row, so a slower worker cannot overwrite or cancel a newer re-check. */
   version: string;
 }
@@ -40,6 +42,7 @@ export interface CheckJobs {
     headSha: string,
     unfinished: readonly CheckRef[],
     replacing: Recheck | undefined,
+    reported?: readonly CheckRef[],
   ): Promise<boolean>;
   updateRunningRecheck(pr: PrRow, headSha: string, unfinished: readonly CheckRef[]): Promise<void>;
   cancelRecheck(pr: PrRow, headSha: string, seen: Recheck): Promise<void>;

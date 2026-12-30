@@ -1,12 +1,12 @@
 import type { Db, ReminderRow } from "#db";
 import {
-  type CheckRef,
   type GithubActor,
   type PullRequestEvent,
   type ReviewEvent,
   type Work,
   isTerminal,
 } from "#events";
+import type { UnfinishedRuns } from "#github";
 import { displayName, resolveSlackUser } from "#identity";
 import { type PrId, Retry } from "#lib";
 import type { ChannelPr, PrSession } from "#pr";
@@ -30,7 +30,7 @@ export type AlertTrigger =
       draft: boolean;
       stamp: SourceStamp;
     }
-  | { kind: "check_run"; onUnfinished?: (runs: CheckRef[]) => void };
+  | { kind: "check_run"; onUnfinished?: (runs: UnfinishedRuns) => void };
 
 interface AlertPolicy {
   revive: boolean;
@@ -185,7 +185,7 @@ async function ciAllowsAlert(
   headSha: string | null,
   absentMeansReady: boolean,
   attempt: number,
-  onUnfinished?: (runs: CheckRef[]) => void,
+  onUnfinished?: (runs: UnfinishedRuns) => void,
 ): Promise<boolean> {
   if (!headSha) return false;
   const readiness = await deps.fetchCiReadiness(pr.repoFullName, headSha, onUnfinished);

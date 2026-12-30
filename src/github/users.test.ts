@@ -267,14 +267,23 @@ describe("GitHub API fetchers", () => {
           jsonResponse(200, {
             total_count: total,
             check_runs: [
-              { id: 1, name: "test", status: "completed", conclusion: "success" },
+              { id: 1, name: "test", status: "queued", conclusion: null },
+              {
+                id: 3,
+                name: "test",
+                status: "completed",
+                conclusion: "success",
+                completed_at: "2026-08-11T12:00:00Z",
+              },
               { id: 2, name: "lint", status: "in_progress", conclusion: null },
             ],
           }),
       });
     const onUnfinished = vi.fn();
-    await expect(page(2)("unkey/api", "abc123", onUnfinished)).resolves.toBe("pending");
-    expect(onUnfinished.mock.calls).toEqual([[[{ id: 2, name: "lint" }]]]);
+    await expect(page(3)("unkey/api", "abc123", onUnfinished)).resolves.toBe("pending");
+    expect(onUnfinished.mock.calls).toEqual([
+      [{ latest: [{ id: 2, name: "lint" }], superseded: [{ id: 1, name: "test" }] }],
+    ]);
 
     onUnfinished.mockClear();
     await expect(page(5000)("unkey/api", "abc123", onUnfinished)).resolves.toBe("pending");

@@ -1,10 +1,10 @@
-import type { CheckRef } from "#events";
 import { ttlCache } from "#lib";
 import type { InstallationAuth } from "./auth.ts";
 import {
   type CiCheckRun,
   type CiReadiness,
   type PrForShaFetcher,
+  type UnfinishedRuns,
   classifyCiReadiness,
   unfinishedRuns,
 } from "./ci.ts";
@@ -170,7 +170,7 @@ export type CiReadinessFetcher = (
   repoFullName: string,
   sha: string,
   /** Told which runs a complete listing found unfinished; not called when the list was cut short. */
-  onUnfinished?: (runs: CheckRef[]) => void,
+  onUnfinished?: (runs: UnfinishedRuns) => void,
 ) => Promise<CiReadiness>;
 
 interface CheckRunList {

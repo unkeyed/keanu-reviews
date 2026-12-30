@@ -212,6 +212,8 @@ export async function pruneJobHistory(
 const WAITING_CHECKS_LIMIT = 500;
 // Keeps the row small. Waiting for fewer runs than are unfinished only means listing sooner.
 const UNFINISHED_LIMIT = 200;
+// Forgetting one only means waiting for the re-check when GitHub's list lags.
+const REPORTED_LIMIT = 200;
 
 const checkRunPayload = (repo: string, headSha: string, prNumbers: readonly number[]) => ({
   repository: { full_name: repo },
@@ -236,10 +238,12 @@ const recheckPayload = (
   pr: { repoFullName: string; number: number },
   headSha: string,
   unfinished: readonly CheckRef[],
+  reported: readonly CheckRef[] = [],
 ) => ({
   action: RECHECK_ACTION,
   ...checkRunPayload(pr.repoFullName, headSha, [pr.number]),
   unfinished: unfinished.slice(0, UNFINISHED_LIMIT),
+  reported: reported.slice(0, REPORTED_LIMIT),
 });
 
 export function createCheckJobs(db: Db): CheckJobs {
@@ -288,27 +292,30 @@ export function createCheckJobs(db: Db): CheckJobs {
           .from(jobs)
           .where(queued);
         if (!row) return undefined;
-        const before = (row.raw as { unfinished: CheckRef[] }).unfinished;
-        if (before.length === 0) return { unfinished: [], version: row.version };
+        // A re-check queued by an older version of the app has no `reported`.
+        const raw = row.raw as { unfinished: CheckRef[]; reported?: CheckRef[] };
+        const before = raw.unfinished;
+        const reported = [...finished, ...(raw.reported ?? [])];
+        if (before.length === 0) return { unfinished: [], reported, version: row.version };
         const unfinished = before.filter((run) => !finished.some((done) => replaces(done, run)));
         const version = newVersion();
         const written = await db
           .update(jobs)
           .set({
             deliveryId: version,
-            raw: recheckPayload(pr, headSha, unfinished),
+            raw: recheckPayload(pr, headSha, unfinished, reported),
             attempts: 0,
             // Only ever sooner: a steady stream of events must not keep pushing it back.
             availableAt: sql`least(${jobs.availableAt}, ${recheckDue})`,
           })
           .where(and(queued, eq(jobs.deliveryId, row.version)))
           .returning({ id: jobs.id });
-        if (written.length > 0) return { unfinished, version };
+        if (written.length > 0) return { unfinished, reported, version };
       }
     },
 
-    async scheduleRecheck(pr, headSha, unfinished, replacing) {
-      const raw = recheckPayload(pr, headSha, unfinished);
+    async scheduleRecheck(pr, headSha, unfinished, replacing, reported) {
+      const raw = recheckPayload(pr, headSha, unfinished, reported);
       const rows = await db
         .insert(jobs)
         .values({
