@@ -101,6 +101,15 @@ const table: Record<string, Row> = {
     cause: webhook("opened"),
     steps: openingSteps,
   },
+  "an interrupted opened that reruns after its root adds no opened note": {
+    record: record({ appliedState: null, appliedChannelName: null }),
+    cause: webhook("opened"),
+    steps: [
+      ...author,
+      { kind: "rename", name: name("pr") },
+      { kind: "mark-applied", from: null, state: "pr", name: name("pr") },
+    ],
+  },
   "a non-lifecycle event on an applied channel only re-checks the author invite": {
     record: record(),
     cause: webhook("synchronize"),

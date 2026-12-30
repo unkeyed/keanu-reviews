@@ -2,7 +2,7 @@ import type { Db } from "#db";
 import { type GithubActor, type PrSnapshot, isTerminal, nextState } from "#events";
 import type { GithubEmailFetcher, PrCommenter } from "#github";
 import { displayName, resolveSlackUser } from "#identity";
-import { type Logger, Retry, errMessage } from "#lib";
+import { type Logger, Retry, errMessage, finishing, onHandBack } from "#lib";
 import { cancelForPr } from "#reminders";
 import {
   CURRENT_CHANNEL_NAME_VERSION,
@@ -271,14 +271,16 @@ async function createChannel(
     channelId = recovered;
     logger.info("channel creation recovered by exact name", { prId: row.id, channelId, name });
   }
-  await setChannel(db, row.id, channelId, null, CURRENT_CHANNEL_NAME_VERSION);
-  logger.info("channel created", { prId: row.id, channelId, state: row.currentState });
-
-  try {
-    await slack.setTopic(channelId, channelTopic(view));
-  } catch (error) {
-    logger.warn("failed to set channel topic", { prId: row.id, err: errMessage(error) });
-  }
+  // A rerun finds the channel and never sets the topic, so do both or neither.
+  await finishing(async () => {
+    await setChannel(db, row.id, channelId, null, CURRENT_CHANNEL_NAME_VERSION);
+    logger.info("channel created", { prId: row.id, channelId, state: row.currentState });
+    try {
+      await slack.setTopic(channelId, channelTopic(view));
+    } catch (error) {
+      logger.warn("failed to set channel topic", { prId: row.id, err: errMessage(error) });
+    }
+  });
   return channelId;
 }
 
@@ -299,7 +301,16 @@ async function commentOnMerge(deps: PrDeps, row: PrRow, channelId: string): Prom
   try {
     if (await claimMergeComment(db, row.id, new Date())) {
       const url = slackChannelUrl(slackTeamId, channelId);
-      await postPrComment(row.repoFullName, row.number, mergeCommentBody(url));
+      const posted = onHandBack(async (unanswered) => {
+        if (unanswered.has("post")) return false;
+        await releaseMergeComment(db, row.id);
+        return true;
+      });
+      try {
+        await postPrComment(row.repoFullName, row.number, mergeCommentBody(url));
+      } finally {
+        posted();
+      }
       logger.info("posted merge comment to PR", { prId: row.id, number: row.number });
     }
   } catch (err) {

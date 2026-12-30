@@ -160,10 +160,15 @@ export async function rescheduleJob(db: Db, job: JobRow, retryAt: Date): Promise
     .where(currentClaim(job));
 }
 
-export async function releaseJob(db: Db, job: JobRow): Promise<void> {
+export async function releaseJob(db: Db, job: JobRow, notBefore?: Date): Promise<void> {
   await db
     .update(jobs)
-    .set({ status: "pending", claimedAt: null, attempts: sql`${jobs.attempts} - 1` })
+    .set({
+      status: "pending",
+      claimedAt: null,
+      attempts: sql`${jobs.attempts} - 1`,
+      ...(notBefore ? { availableAt: notBefore } : {}),
+    })
     .where(currentClaim(job));
 }
 

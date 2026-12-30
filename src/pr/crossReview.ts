@@ -1,5 +1,6 @@
 import type { PullRequestEvent } from "#events";
 import type { PrCommenter } from "#github";
+import { onHandBack } from "#lib";
 import type { PrDeps } from "./converge.ts";
 import { claimCrossReview, releaseCrossReview } from "./store.ts";
 
@@ -118,11 +119,18 @@ export async function requestCrossReview(
     logger.info("skipped cross-model review request", { ...fields, reason: "already requested" });
     return;
   }
+  const posted = onHandBack(async (unanswered) => {
+    if (unanswered.has("post")) return false;
+    await releaseCrossReview(db, ev.pr.githubPrId);
+    return true;
+  });
   try {
     await crossReview.postPrComment(ev.pr.repo, ev.pr.number, crossReviewBody(families, reviewer));
   } catch (err) {
     await releaseCrossReview(db, ev.pr.githubPrId);
     throw err;
+  } finally {
+    posted();
   }
   logger.info("requested cross-model review", {
     ...fields,

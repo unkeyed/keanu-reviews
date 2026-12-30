@@ -97,8 +97,10 @@ export function planChannel(
 
   if (isTerminal(desired)) steps.push({ kind: "cancel-reminders" });
 
+  // An interrupted "opened" that reruns has already said so in the root message.
+  const rootSaysIt = record.appliedState === null && causeAction(cause) === "opened";
   const note: ChannelStep[] =
-    hasRoot && claim.kind === "asserted"
+    hasRoot && !rootSaysIt && claim.kind === "asserted"
       ? [{ kind: "lifecycle-note", action: causeAction(cause), state: desired }]
       : [];
 

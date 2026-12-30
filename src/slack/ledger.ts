@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { type Db, type MessageRow, messages } from "#db";
-import { type ClientMsgId, type Clock, Retry, leaseWaitMs, systemClock } from "#lib";
+import { type ClientMsgId, type Clock, Retry, leaseWaitMs, onHandBack, systemClock } from "#lib";
 import { type EffectKey, type Message, render } from "./catalog.ts";
 import { BOT, type Poster, type RenderedMessage, type SlackGateway } from "./gateway.ts";
 
@@ -204,6 +204,11 @@ export function createLedger(db: Db, clock: Clock = systemClock): Ledger {
       throw busy(key, existing, clock.now());
     }
 
+    const released = onHandBack(async (unanswered) => {
+      if (unanswered.has("post")) return false;
+      await release(db, row);
+      return true;
+    });
     try {
       await out.beforePost?.();
       const ts = await sink.post(render(out.message), {
@@ -218,6 +223,8 @@ export function createLedger(db: Db, clock: Clock = systemClock): Ledger {
     } catch (error) {
       await release(db, row);
       throw error;
+    } finally {
+      released();
     }
   };
   return {

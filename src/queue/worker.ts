@@ -1,5 +1,16 @@
 import type { Db, JobRow } from "#db";
-import { type Logger, type Loop, Permanent, RateLimited, Retry, errMessage, every } from "#lib";
+import {
+  type Handoff,
+  type Logger,
+  type Loop,
+  Permanent,
+  RateLimited,
+  Retry,
+  createHandoff,
+  errMessage,
+  every,
+  onHandBack,
+} from "#lib";
 import { PULL_REQUEST_LIFECYCLE_LEASE_MS } from "#pr";
 import { MESSAGE_LEASE_MS } from "#slack";
 import {
@@ -48,7 +59,12 @@ type Outcome =
 
 const NEVER = new AbortController().signal;
 
-export function createWorker(db: Db, logger: Logger, dispatch: Dispatch): Worker {
+export function createWorker(
+  db: Db,
+  logger: Logger,
+  dispatch: Dispatch,
+  handoff: Handoff = createHandoff(),
+): Worker {
   const runLeased = async (job: JobRow): Promise<Outcome> => {
     const controller = new AbortController();
     let claim = job;
@@ -76,6 +92,16 @@ export function createWorker(db: Db, logger: Logger, dispatch: Dispatch): Worker
       clearInterval(renewal);
       await renewing;
     };
+    const releasedJob = onHandBack(async (unanswered) => {
+      if (unanswered.has("state")) return false;
+      await stopLease();
+      // The message lease outlives this process, so a retry before it ends only burns attempts.
+      const messageFree = unanswered.has("post")
+        ? new Date(Date.now() + MESSAGE_LEASE_MS)
+        : undefined;
+      await releaseJob(db, claim, messageFree);
+      return !messageFree;
+    });
 
     const timeout = setTimeout(() => {
       controller.abort(new Error(`job handler timed out after ${HANDLER_TIMEOUT_MS}ms`));
@@ -90,6 +116,7 @@ export function createWorker(db: Db, logger: Logger, dispatch: Dispatch): Worker
     }
     clearTimeout(timeout);
     await stopLease();
+    releasedJob();
     return lost ? { kind: "lost" } : { kind: "ran", claim, ...result };
   };
 
@@ -155,7 +182,10 @@ export function createWorker(db: Db, logger: Logger, dispatch: Dispatch): Worker
   ): Promise<Claimed | undefined> => {
     const job = await claimNextJob(db, skipNeedsChannel);
     if (!job) return undefined;
-    return { needsChannel: job.needsChannel, settled: settle(job, draining) };
+    return {
+      needsChannel: job.needsChannel,
+      settled: handoff.run(() => settle(job, draining)),
+    };
   };
 
   return { claim };

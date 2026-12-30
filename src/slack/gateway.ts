@@ -1,5 +1,13 @@
 import { ErrorCode, WebClient, type WebClientOptions } from "@slack/web-api";
-import { type ClientMsgId, errMessage, pause, ttlCache } from "#lib";
+import {
+  type ClientMsgId,
+  type LateEffect,
+  errMessage,
+  outside,
+  pause,
+  request,
+  ttlCache,
+} from "#lib";
 import {
   type MessageImage,
   SLACK_SECTION_TEXT_LIMIT,
@@ -33,6 +41,20 @@ export const SLACK_METHODS = {
 
 type BotMethod = (typeof SLACK_METHODS.bot)[number];
 type UserMethod = (typeof SLACK_METHODS.user)[number];
+
+/**
+ * What each write does if Slack handles it after this process stopped waiting.
+ * A late `conversations.create` is harmless: the rerun asks for the same name,
+ * and Slack refuses the second one. Reads are harmless and not listed.
+ */
+const LATE_EFFECT: Partial<Record<BotMethod | UserMethod, LateEffect>> = {
+  "chat.postMessage": "post",
+  "chat.update": "state",
+  "conversations.archive": "state",
+  "conversations.leave": "state",
+  "conversations.rename": "state",
+  "conversations.unarchive": "state",
+};
 
 export interface RenderedMessage {
   text: string;
@@ -179,9 +201,13 @@ function toSlackApiError(method: string, e: unknown): SlackApiError {
   });
 }
 
-async function callApi(web: SlackWebApi, method: string, args: Record<string, unknown>) {
+async function callApi(
+  web: SlackWebApi,
+  method: BotMethod | UserMethod,
+  args: Record<string, unknown>,
+) {
   try {
-    return await web.apiCall(method, args);
+    return await request(LATE_EFFECT[method] ?? "harmless", () => web.apiCall(method, args));
   } catch (e) {
     throw toSlackApiError(method, e);
   }
@@ -325,6 +351,33 @@ async function sendWithImageFallback<T>(
 }
 
 const looksLikeChannelId = (value: string): boolean => /^[CGD][A-Z0-9]{5,}$/.test(value);
+
+/** Marks every call as time a handler spends outside the database, pacing included. */
+function eachOutside(gateway: SlackGateway): SlackGateway {
+  const wrap =
+    <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+    (...args: A) =>
+      outside(() => fn(...args));
+  return {
+    createChannel: wrap(gateway.createChannel),
+    findChannelByName: wrap(gateway.findChannelByName),
+    resolveChannel: wrap(gateway.resolveChannel),
+    rename: wrap(gateway.rename),
+    setTopic: wrap(gateway.setTopic),
+    archive: wrap(gateway.archive),
+    unarchive: wrap(gateway.unarchive),
+    isArchived: wrap(gateway.isArchived),
+    listOpenChannels: wrap(gateway.listOpenChannels),
+    invite: wrap(gateway.invite),
+    members: wrap(gateway.members),
+    leave: wrap(gateway.leave),
+    post: wrap(gateway.post),
+    update: wrap(gateway.update),
+    remove: wrap(gateway.remove),
+    lookupByEmail: wrap(gateway.lookupByEmail),
+    profile: wrap(gateway.profile),
+  };
+}
 
 export function createSlackGateway(token: string, options: SlackGatewayOptions = {}): SlackGateway {
   const clientOptions: WebClientOptions = {
@@ -528,7 +581,7 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
     return found;
   };
 
-  return {
+  return eachOutside({
     createChannel: (name) =>
       createChannelPacer.run("create", () =>
         call(async () => {
@@ -735,5 +788,5 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
           }),
         ),
       ),
-  };
+  });
 }

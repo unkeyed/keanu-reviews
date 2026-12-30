@@ -1,4 +1,4 @@
-import { RateLimited } from "#lib";
+import { RateLimited, outside, request } from "#lib";
 import type { InstallationAuth } from "./auth.ts";
 
 const GITHUB_API_BASE = "https://api.github.com";
@@ -98,20 +98,22 @@ export async function githubRequest(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const method = options.method ?? "GET";
 
-  const request = async (token: string): Promise<Response> => {
+  const send = async (token: string): Promise<Response> => {
     const signal = AbortSignal.timeout(timeoutMs);
     try {
-      return await fetchFn(url, {
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          accept: "application/vnd.github+json",
-          "user-agent": "keanu-reviews",
-          ...(options.jsonBody !== undefined ? { "content-type": "application/json" } : {}),
-        },
-        body: options.jsonBody !== undefined ? JSON.stringify(options.jsonBody) : undefined,
-        signal,
-      });
+      return await request(method === "POST" ? "post" : "harmless", () =>
+        fetchFn(url, {
+          method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: "application/vnd.github+json",
+            "user-agent": "keanu-reviews",
+            ...(options.jsonBody !== undefined ? { "content-type": "application/json" } : {}),
+          },
+          body: options.jsonBody !== undefined ? JSON.stringify(options.jsonBody) : undefined,
+          signal,
+        }),
+      );
     } catch (cause) {
       if (signal.aborted) {
         throw new GithubApiError(`GitHub request timed out after ${timeoutMs}ms`, {
@@ -124,15 +126,17 @@ export async function githubRequest(
     }
   };
 
-  let token = await auth.getToken(installationId);
-  let response = await request(token);
-  if (response.status === 401) {
-    await response.body?.cancel();
-    auth.invalidate(installationId);
-    token = await auth.getToken(installationId);
-    response = await request(token);
-  }
-  return response;
+  return outside(async () => {
+    let token = await auth.getToken(installationId);
+    let response = await send(token);
+    if (response.status === 401) {
+      await response.body?.cancel();
+      auth.invalidate(installationId);
+      token = await auth.getToken(installationId);
+      response = await send(token);
+    }
+    return response;
+  });
 }
 
 export async function githubGetJson<T>(

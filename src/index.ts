@@ -3,7 +3,11 @@ import { createContext, createHttpApp, startBackground } from "#app";
 import { type Config, ConfigError, loadConfig } from "#config";
 import { errMessage } from "#lib";
 
-const SHUTDOWN_DEADLINE_MS = 20_000;
+// Measured from the stop signal. Docker, like several hosts, kills a container
+// 10 s after SIGTERM by default, so everything must be over before that.
+const DRAIN_MS = 5_000;
+const ANSWER_MS = 8_000;
+const SHUTDOWN_DEADLINE_MS = 9_000;
 
 function boot(): void {
   let config: Config;
@@ -35,23 +39,26 @@ function boot(): void {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info("shutting down", { signal });
-    const settled = Promise.all([
-      new Promise<void>((resolve) => server.close(() => resolve())),
-      background.stop(),
-    ]).then(() => "drained" as const);
-    const deadline = new Promise<"timeout">((resolve) => {
-      setTimeout(resolve, SHUTDOWN_DEADLINE_MS, "timeout");
-    });
-    if ((await Promise.race([settled, deadline])) === "timeout") {
-      logger.warn("shutdown deadline reached with work in flight", {
-        deadlineMs: SHUTDOWN_DEADLINE_MS,
+    const after = (ms: number) =>
+      new Promise<"timeout">((resolve) => setTimeout(resolve, ms, "timeout"));
+    const drained = after(DRAIN_MS);
+    const deadline = after(SHUTDOWN_DEADLINE_MS);
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    if ((await Promise.race([background.stop(), drained])) === "timeout") {
+      logger.warn("handing unfinished work to the next process", { afterMs: DRAIN_MS });
+      const result = await background.handBack({
+        answerMs: ANSWER_MS - DRAIN_MS,
+        giveUpMs: SHUTDOWN_DEADLINE_MS - DRAIN_MS,
       });
+      logger.info("unfinished work handed back", { ...result });
     }
-    try {
-      await ctx.close();
-    } catch (err) {
+    if ((await Promise.race([closed, deadline])) === "timeout") {
+      logger.warn("shutdown deadline reached", { deadlineMs: SHUTDOWN_DEADLINE_MS });
+    }
+    const close = ctx.close().catch((err) => {
       logger.error("database close failed", { err: errMessage(err) });
-    }
+    });
+    await Promise.race([close, deadline]);
     process.exit(exitCode);
   };
   process.on("SIGTERM", () => void shutdown("SIGTERM", 0));
