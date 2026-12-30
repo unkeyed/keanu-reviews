@@ -1,3 +1,4 @@
+import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertIdentity } from "#identity";
@@ -28,7 +29,7 @@ import type { ReviewDeps } from "./deps.ts";
 import { scanDue } from "./scan.ts";
 
 let db: Db;
-let client: Awaited<ReturnType<typeof createTestDb>>["client"];
+let client: PGlite;
 let slack: FakeSlackGateway;
 let clock: number;
 
