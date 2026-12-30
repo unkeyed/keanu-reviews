@@ -1,7 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { jobArrivalKey, reconcileArrivalKey } from "#events";
+import { jobArrivalKey, nextState, reconcileArrivalKey } from "#events";
 import { upsertIdentity } from "#identity";
 import { type ArrivalKey, Retry, createLogger } from "#lib";
 import { scheduleReminder } from "#reminders";
@@ -323,6 +323,39 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
       pullRequestEvent(payload("synchronize", { draft: true, updated_at: "2026-08-11T12:01:00Z" })),
     );
     expect(slack.channel("C1")?.name).toBe("draft-1423-oz-unkey-api-add-auth");
+  });
+
+  it("applies open hints like nextState and advances only fresh metadata", async () => {
+    let number = 0;
+    for (const stored of [undefined, "draft", "pr", "closed", "merged"] as const) {
+      for (const draft of [false, true]) {
+        number++;
+        if (stored) {
+          await applyPullRequestSource(db, {
+            repoFullName: "unkey/api",
+            number,
+            githubPrId: number,
+            currentState: stored,
+          });
+        }
+        const hint = payload("synchronize", { id: number, number, draft });
+        await convergePullRequest(deps(), pullRequestEvent(hint), arrival("b"));
+        const stale = payload("edited", {
+          id: number,
+          number,
+          draft: !draft,
+          head: { sha: "old" },
+        });
+        const result = await convergePullRequest(deps(), pullRequestEvent(stale), arrival("a"));
+        expect(result?.accepted).toBe(false);
+        expect(await findByRepoNumber(db, "unkey/api", number)).toMatchObject({
+          currentState: nextState(stored, { kind: "open-hint", draft }),
+          headSha: "sha1",
+          sourceUpdatedAt: new Date(hint.pull_request.updated_at),
+          sourceArrivalKey: "b",
+        });
+      }
+    }
   });
 
   it("does not revive a merged PR from a stray synchronize", async () => {

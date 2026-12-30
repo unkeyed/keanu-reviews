@@ -1,5 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { type Db, type PullRequestRow, pullRequestLifecycleClaims, pullRequests } from "#db";
 import type { PrState } from "#events";
 import type { ArrivalKey, PrId } from "#lib";
@@ -14,6 +28,7 @@ export interface PrSourceInput {
   number: number;
   githubPrId: number;
   currentState: PrState;
+  preserveTerminalState?: boolean;
   headSha?: string | null;
   sourceUpdatedAt?: Date | null;
   sourceArrivalKey?: ArrivalKey | null;
@@ -64,7 +79,10 @@ export async function applyPullRequestSource(db: Db, input: PrSourceInput): Prom
       set: {
         repoFullName: values.repoFullName,
         number: values.number,
-        currentState: values.currentState,
+        currentState: input.preserveTerminalState
+          ? sql`case when ${pullRequests.currentState} in ('closed', 'merged')
+                then ${pullRequests.currentState} else excluded.current_state end`
+          : values.currentState,
         ...(input.sourceUpdatedAt !== undefined ? { sourceUpdatedAt: values.sourceUpdatedAt } : {}),
         ...(input.sourceArrivalKey !== undefined
           ? { sourceArrivalKey: values.sourceArrivalKey }
