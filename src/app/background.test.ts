@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Db, jobs, pullRequestLifecycleClaims, pullRequests } from "#db";
 import { createLogger } from "#lib";
-import { createTestDb } from "../db/testDb.ts";
+import { createTestDb, useTestDb } from "../db/testDb.ts";
 import {
   claimPullRequestLifecycle,
   releasePullRequestLifecycle,
@@ -26,14 +26,8 @@ describe("millisecondsUntilUtcHour", () => {
 
 describe("pruneHistory", () => {
   let db: Db;
-  let close: () => Promise<void>;
-  beforeEach(async () => {
-    const t = await createTestDb();
-    db = t.db;
-    close = () => t.client.close();
-  });
-  afterEach(async () => {
-    await close();
+  useTestDb((database) => {
+    db = database;
   });
 
   const now = new Date("2026-11-11T08:00:00.000Z");

@@ -1,3 +1,4 @@
+import type { PullRequestRow } from "#db";
 import { isTerminal, reconcileArrivalKey } from "#events";
 import type { PullRequestSnapshot, PullRequestSnapshotFetcher } from "#github";
 import { RateLimited, Retry, errMessage, pause } from "#lib";
@@ -105,7 +106,7 @@ async function reconcile(
 ): Promise<ReconciliationSummary> {
   const { logger } = deps;
   const rows = await listOpenPullRequestsForReconciliation(deps.db);
-  const result = { ...ZERO };
+  const result = { ...ZERO, stillOpen: 0 };
 
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
@@ -167,14 +168,15 @@ async function reconcile(
 
   await reArchiveDriftedChannels(deps, result, signal);
 
-  logger.info("pull request reconciliation finished", { ...result });
-  return result;
+  const { stillOpen, ...summary } = result;
+  logger.info("pull request reconciliation finished", { ...summary, stillOpen });
+  return summary;
 }
 
 async function fetchWaitingOutShortLimits(
   deps: PrDeps,
   fetchSnapshot: PullRequestSnapshotFetcher,
-  row: PrRow,
+  row: Pick<PullRequestRow, "repoFullName" | "number">,
 ): ReturnType<PullRequestSnapshotFetcher> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -312,9 +314,9 @@ async function reArchiveIfDrifted(
 
 async function applySnapshot(
   deps: PrDeps,
-  row: PrRow,
+  row: Pick<PullRequestRow, "id" | "repoFullName" | "number" | "githubPrId">,
   fetched: Awaited<ReturnType<PullRequestSnapshotFetcher>>,
-  result: ReconciliationSummary,
+  result: ReconciliationSummary & { stillOpen: number },
 ): Promise<void> {
   const { logger } = deps;
   const fields = {
@@ -333,7 +335,7 @@ async function applySnapshot(
   const outcome = outcomeOf(snapshot);
   if (!outcome) {
     result.skipped += 1;
-    logger.debug("pull request reconciliation skipped; pull request still open", fields);
+    result.stillOpen += 1;
     return;
   }
 

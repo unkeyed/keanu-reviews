@@ -1,23 +1,22 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Retry } from "#lib";
 import type { Db } from "../db/client.ts";
 import { messages, pullRequests } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { applyPullRequestSource, prId } from "../pr/store.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { type EffectKey, keys } from "./catalog.ts";
 import { channelSink, claim, clientMsgId, complete, createLedger, naturalKey } from "./ledger.ts";
 
 let db: Db;
-let close: () => Promise<void>;
 let slack: FakeSlackGateway;
 const PR = prId("unkey/api", 1);
 
+useTestDb((database) => {
+  db = database;
+});
 beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
   slack = new FakeSlackGateway();
   await applyPullRequestSource(db, {
     repoFullName: "unkey/api",
@@ -26,7 +25,6 @@ beforeEach(async () => {
     currentState: "pr",
   });
 });
-afterEach(() => close());
 
 const rows = () => db.select().from(messages);
 const sink = () => channelSink(slack, "C1");

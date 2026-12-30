@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HandlerDeps } from "#app";
 import { jobArrivalKey } from "#events";
 import { upsertIdentity } from "#identity";
@@ -7,7 +7,7 @@ import { createLogger } from "#lib";
 import { SlackApiError } from "#slack";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import type { CiReadiness } from "../github/ci.ts";
 import { applyPullRequestSource, setChannel } from "../pr/store.ts";
 import { handlerDeps } from "../testing/deps.ts";
@@ -20,12 +20,11 @@ const handle = inSession(onPullRequest);
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 
+useTestDb((database) => {
+  db = database;
+});
 beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
   slack = new FakeSlackGateway();
   const row = (
     await applyPullRequestSource(db, {
@@ -37,7 +36,6 @@ beforeEach(async () => {
   ).row;
   await setChannel(db, row.id, "C1", "ts-root");
 });
-afterEach(() => close());
 
 const payload = (over: Partial<PullRequestPayload> = {}): PullRequestPayload => ({
   action: "review_requested",
@@ -498,6 +496,31 @@ describe("review requests (U5)", () => {
     const [alerted] = await reminderRows();
     expect(alerted?.dueAt).toEqual(new Date("2026-08-12T03:00:00Z"));
     expect(alerted?.generation).toBe(held?.generation);
+  });
+
+  it("alerts held and new reviewers in request order, skipping those already notified", async () => {
+    const flo = { id: 7, login: "flo" };
+    const sam = { id: 8, login: "sam" };
+    const mel = { id: 9, login: "mel" };
+    const jay = { id: 10, login: "jay" };
+    await handle(deps(), pullRequestEvent(payload()), nextJob());
+    await handle(
+      deps({ fetchCiReadiness: async () => "pending" }),
+      pullRequestEvent(readyPayload({ requested_reviewers: [sam, mel] })),
+      nextJob(),
+    );
+
+    await handle(
+      deps(),
+      pullRequestEvent(readyPayload({ requested_reviewers: [mel, flo, jay, sam] })),
+      nextJob(),
+    );
+    expect(slack.messages.map((m) => m.text)).toEqual([
+      "Review requested from flo",
+      "Review requested from mel",
+      "Review requested from jay",
+      "Review requested from sam",
+    ]);
   });
 
   it("reads no CI for a push whose reviewers were already alerted", async () => {
