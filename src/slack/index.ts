@@ -15,6 +15,7 @@ export { SlackApiError } from "./errors.ts";
 export {
   BOT,
   type LeaveOutcome,
+  type OpenChannelList,
   type Poster,
   type RefusedInvite,
   type RenderedMessage,

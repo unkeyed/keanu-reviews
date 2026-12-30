@@ -1,5 +1,5 @@
 import { ErrorCode, WebClient, type WebClientOptions } from "@slack/web-api";
-import { type ClientMsgId, ttlCache } from "#lib";
+import { type ClientMsgId, errMessage, pause, ttlCache } from "#lib";
 import {
   type MessageImage,
   SLACK_SECTION_TEXT_LIMIT,
@@ -59,6 +59,15 @@ export interface RefusedInvite {
 
 export type LeaveOutcome = "left" | "already_out" | "invalid_token";
 
+export interface OpenChannelList {
+  /** Every id here is open. An id missing here means nothing unless `outcome` is `complete`. */
+  open: ReadonlySet<string>;
+  outcome: "complete" | "page_limit" | "aborted" | "failed";
+  /** API calls made, including rate-limited ones. */
+  calls: number;
+  err?: string;
+}
+
 export interface SlackGateway {
   createChannel(name: string): Promise<string>;
   findChannelByName(name: string): Promise<string | undefined>;
@@ -68,6 +77,11 @@ export interface SlackGateway {
   archive(channel: string): Promise<void>;
   unarchive(channel: string): Promise<void>;
   isArchived(channel: string): Promise<boolean | undefined>;
+  /**
+   * Lists the public channels that are not archived. Slow by design (paced, and
+   * it waits out a 429), so call it only from background work that holds no lease.
+   */
+  listOpenChannels(opts: { maxCalls: number; signal?: AbortSignal }): Promise<OpenChannelList>;
   invite(channel: string, users: readonly string[]): Promise<RefusedInvite[]>;
   members(channel: string): Promise<string[]>;
   leave(channel: string, userToken: string): Promise<LeaveOutcome>;
@@ -105,6 +119,11 @@ const LOOKUP_CACHE_MS = 5 * 60_000;
 const LOOKUP_CACHE_ENTRIES = 5_000;
 const MAX_RATE_LIMIT_RETRIES = 1;
 const MAX_RATE_LIMIT_DELAY_MS = 5_000;
+// conversations.list is tier 2 (20+/min). Half of that leaves room for the
+// channel-name lookups that posting relies on.
+const LIST_INTERVAL_MS = 6_000;
+const LIST_ATTEMPTS_PER_PAGE = 3;
+const MAX_LIST_RETRY_AFTER_MS = 120_000;
 
 const UNINVITABLE_USER_ERRORS: ReadonlySet<string> = new Set([
   "cant_invite",
@@ -216,6 +235,24 @@ async function paginate<R extends Page>(
     }
     if (cursor) seen.add(cursor);
   } while (cursor);
+}
+
+class ListStopped extends Error {
+  readonly outcome: "page_limit" | "aborted";
+
+  constructor(outcome: "page_limit" | "aborted") {
+    super(`channel listing stopped: ${outcome}`);
+    this.outcome = outcome;
+  }
+}
+
+function channelsOf(result: { channels?: unknown }): unknown[] {
+  if (!Array.isArray(result.channels)) {
+    throw new SlackApiError("conversations.list", "invalid_response", {
+      message: "Slack conversations.list response did not include a channels array",
+    });
+  }
+  return result.channels;
 }
 
 const SLACK_IMAGE_URL_LIMIT = 3_000;
@@ -389,26 +426,74 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
     );
   };
 
+  const channelPage = (cursor: string | undefined, excludeArchived: boolean) =>
+    bot("conversations.list", {
+      cursor,
+      exclude_archived: excludeArchived,
+      limit: 999,
+      types: "public_channel",
+    }) as Promise<Page & { channels?: unknown }>;
+
+  const listOpenChannels: SlackGateway["listOpenChannels"] = async ({ maxCalls, signal }) => {
+    const sleep = options.sleep ?? pause;
+    const open = new Set<string>();
+    let calls = 0;
+
+    const page = async (cursor: string | undefined) => {
+      for (let attempt = 1; ; attempt++) {
+        if (calls >= maxCalls) throw new ListStopped("page_limit");
+        if (calls > 0) await sleep(LIST_INTERVAL_MS, signal);
+        if (signal?.aborted) throw new ListStopped("aborted");
+        calls += 1;
+        try {
+          return await channelPage(cursor, true);
+        } catch (error) {
+          const waitMs = error instanceof SlackApiError ? (error.retryAfterMs ?? 0) : 0;
+          if (
+            !(error instanceof SlackApiError && error.transient) ||
+            attempt >= LIST_ATTEMPTS_PER_PAGE ||
+            waitMs > MAX_LIST_RETRY_AFTER_MS
+          ) {
+            throw error;
+          }
+          await sleep(waitMs, signal);
+        }
+      }
+    };
+
+    try {
+      await paginate("conversations.list", page, (result) => {
+        for (const channel of channelsOf(result)) {
+          open.add(
+            requireNonEmptyString(
+              (channel as { id?: unknown } | null)?.id,
+              "conversations.list",
+              "conversations.list channel ID",
+            ),
+          );
+        }
+        return false;
+      });
+      // Every workspace has an open #general, so an empty list is a bad answer.
+      if (open.size === 0) {
+        throw new SlackApiError("conversations.list", "invalid_response", {
+          message: "Slack conversations.list returned no open channels",
+        });
+      }
+      return { open, calls, outcome: "complete" };
+    } catch (error) {
+      if (error instanceof ListStopped) return { open, calls, outcome: error.outcome };
+      return { open, calls, outcome: "failed", err: errMessage(error) };
+    }
+  };
+
   const findChannelByName = async (name: string): Promise<string | undefined> => {
     let found: string | undefined;
     await paginate(
       "conversations.list",
-      (cursor) =>
-        call(() =>
-          bot("conversations.list", {
-            cursor,
-            exclude_archived: false,
-            limit: 999,
-            types: "public_channel",
-          }),
-        ) as Promise<Page & { channels?: unknown }>,
+      (cursor) => call(() => channelPage(cursor, false)),
       (result) => {
-        if (!Array.isArray(result.channels)) {
-          throw new SlackApiError("conversations.list", "invalid_response", {
-            message: "Slack conversations.list response did not include a channels array",
-          });
-        }
-        for (const channel of result.channels) {
+        for (const channel of channelsOf(result)) {
           const candidate = channel as { id?: unknown; name?: unknown };
           if (candidate.name === name) {
             found = requireNonEmptyString(
@@ -440,6 +525,7 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
         }),
       ),
     findChannelByName,
+    listOpenChannels,
     resolveChannel: async (idOrName) => {
       if (looksLikeChannelId(idOrName)) return idOrName;
       const cached = resolvedChannels.get(idOrName);

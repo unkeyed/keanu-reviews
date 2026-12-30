@@ -1,14 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
-import { type Db, jobs, pullRequestLifecycleClaims } from "#db";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Db, jobs, pullRequestLifecycleClaims, pullRequests } from "#db";
 import { createLogger } from "#lib";
-import { useTestDb } from "../db/testDb.ts";
+import { createTestDb, useTestDb } from "../db/testDb.ts";
 import {
   claimPullRequestLifecycle,
   releasePullRequestLifecycle,
   renewPullRequestLifecycle,
 } from "../pr/store.ts";
+import { testContext } from "../testing/context.ts";
+import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { enqueueTestJob } from "../testing/queue.ts";
-import { millisecondsUntilUtcHour, pruneHistory } from "./background.ts";
+import { millisecondsUntilUtcHour, pruneHistory, startBackground } from "./background.ts";
 
 describe("millisecondsUntilUtcHour", () => {
   it("waits until the next occurrence, including across a month boundary", () => {
@@ -74,5 +76,50 @@ describe("pruneHistory", () => {
     await pruneHistory(db, createLogger("error"), now);
 
     expect((await db.select().from(jobs)).map((j) => j.id)).toEqual([failed.id]);
+  });
+});
+
+describe("startBackground", () => {
+  let db: Db;
+  let close: () => Promise<void>;
+  beforeEach(async () => {
+    const t = await createTestDb();
+    db = t.db;
+    close = () => t.client.close();
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await close();
+  });
+
+  it("stops a re-archive sweep that is waiting on Slack", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(new Date("2026-10-16T07:59:59.000Z"));
+    await db.insert(pullRequests).values(
+      Array.from({ length: 101 }, (_, n) => ({
+        id: `o/r#${n}`,
+        repoFullName: "o/r",
+        number: n,
+        githubPrId: n,
+        channelId: `C${n}`,
+        currentState: "merged" as const,
+        sourceUpdatedAt: new Date(),
+      })),
+    );
+    const slack = new FakeSlackGateway();
+    const listOpenChannels = vi.fn(
+      ({ signal }: { signal?: AbortSignal }) =>
+        new Promise<{ open: Set<string>; outcome: "aborted"; calls: number }>((resolve) => {
+          signal?.addEventListener("abort", () =>
+            resolve({ open: new Set(), outcome: "aborted", calls: 1 }),
+          );
+        }),
+    );
+    slack.listOpenChannels = listOpenChannels;
+    const background = startBackground(testContext(db, slack));
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(listOpenChannels).toHaveBeenCalled());
+
+    await background.stop();
   });
 });
