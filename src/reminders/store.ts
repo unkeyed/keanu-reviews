@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { type Db, type ReminderRow, identities, pullRequests, reminders } from "#db";
 import type { PrState } from "#events";
 import type { PrId } from "#lib";
@@ -30,12 +30,22 @@ async function findReminder(db: Db, id: string): Promise<ReminderRow | undefined
   return row;
 }
 
-export async function findReminderForReviewer(
+export async function findRemindersForReviewers(
   db: Db,
   prId: PrId,
-  reviewerGithubId: number,
-): Promise<ReminderRow | undefined> {
-  return findReminder(db, reminderId(prId, reviewerGithubId));
+  reviewerGithubIds: readonly number[],
+): Promise<Map<number, Pick<ReminderRow, "status" | "generation">>> {
+  if (reviewerGithubIds.length === 0) return new Map();
+  const ids = reviewerGithubIds.map((id) => reminderId(prId, id));
+  const rows = await db
+    .select({
+      reviewerGithubId: reminders.reviewerGithubId,
+      status: reminders.status,
+      generation: reminders.generation,
+    })
+    .from(reminders)
+    .where(inArray(reminders.id, ids));
+  return new Map(rows.map((row) => [row.reviewerGithubId, row]));
 }
 
 export async function pushReminderDue(
@@ -166,16 +176,18 @@ export async function claimReminder(
 
 export async function deferReminder(
   db: Db,
-  listed: ReminderRow,
+  listed: readonly ReminderRow[],
   availableAt: Date,
   now: Date,
 ): Promise<void> {
+  if (listed.length === 0) return;
+  const pairs = listed.map(({ id, generation }) =>
+    and(eq(reminders.id, id), eq(reminders.generation, generation)),
+  );
   await db
     .update(reminders)
     .set({ status: "pending", claimedAt: null, availableAt })
-    .where(
-      and(eq(reminders.id, listed.id), eq(reminders.generation, listed.generation), claimable(now)),
-    );
+    .where(and(claimable(now), or(...pairs)));
 }
 
 const currentClaim = (claim: ReminderRow) =>

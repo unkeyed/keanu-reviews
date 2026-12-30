@@ -1,10 +1,10 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Retry } from "#lib";
 import type { Db } from "../db/client.ts";
 import { messages, pullRequests } from "../db/schema.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { applyPullRequestSource, prId } from "../pr/store.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { type EffectKey, keys } from "./catalog.ts";
 import { channelSink, claim, clientMsgId, complete, createLedger, naturalKey } from "./ledger.ts";
@@ -13,8 +13,10 @@ let db: Db;
 let slack: FakeSlackGateway;
 const PR = prId("unkey/api", 1);
 
-beforeEachDb(async (freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   slack = new FakeSlackGateway();
   await applyPullRequestSource(db, {
     repoFullName: "unkey/api",

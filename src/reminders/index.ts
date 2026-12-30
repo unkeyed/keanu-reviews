@@ -7,7 +7,7 @@ export {
   cancelReminderClaim,
   claimReminder,
   deferReminder,
-  findReminderForReviewer,
+  findRemindersForReviewers,
   isReminderClaimCurrent,
   listDueWithContext,
   markReminderSent,

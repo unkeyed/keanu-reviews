@@ -26,9 +26,10 @@ describe("loadConfig", () => {
     );
   });
 
-  it("runs four jobs at once by default and takes WORKER_CONCURRENCY as a positive integer", () => {
-    expect(loadConfig(validEnv()).WORKER_CONCURRENCY).toBe(4);
+  it("runs 32 jobs at once by default and takes WORKER_CONCURRENCY as a positive integer", () => {
+    expect(loadConfig(validEnv()).WORKER_CONCURRENCY).toBe(32);
     expect(loadConfig({ ...validEnv(), WORKER_CONCURRENCY: "1" }).WORKER_CONCURRENCY).toBe(1);
+    expect(loadConfig({ ...validEnv(), WORKER_CONCURRENCY: "4" }).WORKER_CONCURRENCY).toBe(4);
     for (const bad of ["0", "-2", "1.5", "many"]) {
       expect(() => loadConfig({ ...validEnv(), WORKER_CONCURRENCY: bad })).toThrowError(
         /WORKER_CONCURRENCY/,

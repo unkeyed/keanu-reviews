@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { ConfigError } from "#config";
+import { createDb } from "#db";
 import { createTestDb } from "../db/testDb.ts";
-import { testContext } from "../testing/context.ts";
+import { TEST_ENV, testContext } from "../testing/context.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { runReconcileClosedPullRequestsCli } from "./reconcileClosedPullRequests.ts";
 
@@ -66,10 +67,11 @@ describe("reconcile closed pull requests CLI", () => {
   });
 
   it("exits 1 with a generic message when the run throws", async () => {
-    const { db, client } = await createTestDb();
+    // Close the lazy production driver before its first query. No server or schema is needed.
+    const { db, close } = createDb(TEST_ENV.DATABASE_URL);
     const { stdout, stderr } = io();
     const ctx = testContext(db, new FakeSlackGateway());
-    await client.close();
+    await close();
 
     await expect(
       runReconcileClosedPullRequestsCli([], { stdout, stderr }, () => ctx),

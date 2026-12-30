@@ -1,6 +1,27 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or } from "drizzle-orm";
-import { type Db, type PullRequestRow, pullRequestLifecycleClaims, pullRequests } from "#db";
+import {
+  type SQL,
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
+import {
+  type Db,
+  type PullRequestRow,
+  pullRequestLifecycleClaims,
+  pullRequests,
+  retryLostConnection,
+} from "#db";
 import type { PrState } from "#events";
 import type { ArrivalKey, PrId } from "#lib";
 
@@ -14,6 +35,7 @@ export interface PrSourceInput {
   number: number;
   githubPrId: number;
   currentState: PrState;
+  preserveTerminalState?: boolean;
   headSha?: string | null;
   sourceUpdatedAt?: Date | null;
   sourceArrivalKey?: ArrivalKey | null;
@@ -64,7 +86,10 @@ export async function applyPullRequestSource(db: Db, input: PrSourceInput): Prom
       set: {
         repoFullName: values.repoFullName,
         number: values.number,
-        currentState: values.currentState,
+        currentState: input.preserveTerminalState
+          ? sql`case when ${pullRequests.currentState} in ('closed', 'merged')
+                then ${pullRequests.currentState} else excluded.current_state end`
+          : values.currentState,
         ...(input.sourceUpdatedAt !== undefined ? { sourceUpdatedAt: values.sourceUpdatedAt } : {}),
         ...(input.sourceArrivalKey !== undefined
           ? { sourceArrivalKey: values.sourceArrivalKey }
@@ -84,6 +109,12 @@ export async function applyPullRequestSource(db: Db, input: PrSourceInput): Prom
 
 export const PULL_REQUEST_LIFECYCLE_LEASE_MS = 5 * 60_000;
 
+/**
+ * An orphaned lease blocks its PR until it expires, so outlast a database
+ * restart. This has to fit in the 20 s a shutdown allows.
+ */
+const LEASE_RETRY_WINDOW_MS = 15_000;
+
 export interface PullRequestLifecycleClaim {
   githubPrId: number;
   claimToken: string;
@@ -101,24 +132,31 @@ export async function claimPullRequestLifecycle(
   );
   const claimToken = randomUUID();
 
-  const [inserted] = await db
-    .insert(pullRequestLifecycleClaims)
-    .values({ githubPrId, claimToken, claimedAt: now })
-    .onConflictDoNothing({ target: pullRequestLifecycleClaims.githubPrId })
-    .returning();
-  if (inserted) return inserted;
+  // The token is new to this call, so finding it on a repeat means our first
+  // attempt landed and only its reply was lost.
+  return retryLostConnection(LEASE_RETRY_WINDOW_MS, async () => {
+    const [inserted] = await db
+      .insert(pullRequestLifecycleClaims)
+      .values({ githubPrId, claimToken, claimedAt: now })
+      .onConflictDoNothing({ target: pullRequestLifecycleClaims.githubPrId })
+      .returning();
+    if (inserted) return inserted;
 
-  const [reclaimed] = await db
-    .update(pullRequestLifecycleClaims)
-    .set({ claimToken, claimedAt: now })
-    .where(
-      and(
-        eq(pullRequestLifecycleClaims.githubPrId, githubPrId),
-        lte(pullRequestLifecycleClaims.claimedAt, leaseExpiredAt),
-      ),
-    )
-    .returning();
-  return reclaimed;
+    const [reclaimed] = await db
+      .update(pullRequestLifecycleClaims)
+      .set({ claimToken, claimedAt: now })
+      .where(
+        and(
+          eq(pullRequestLifecycleClaims.githubPrId, githubPrId),
+          or(
+            lte(pullRequestLifecycleClaims.claimedAt, leaseExpiredAt),
+            eq(pullRequestLifecycleClaims.claimToken, claimToken),
+          ),
+        ),
+      )
+      .returning();
+    return reclaimed;
+  });
 }
 
 export async function pullRequestLifecycleClaimedAt(
@@ -154,16 +192,19 @@ export async function releasePullRequestLifecycle(
   db: Db,
   claim: PullRequestLifecycleClaim,
 ): Promise<boolean> {
-  const rows = await db
-    .delete(pullRequestLifecycleClaims)
-    .where(
-      and(
-        eq(pullRequestLifecycleClaims.githubPrId, claim.githubPrId),
-        eq(pullRequestLifecycleClaims.claimToken, claim.claimToken),
-      ),
-    )
-    .returning({ githubPrId: pullRequestLifecycleClaims.githubPrId });
-  return rows.length > 0;
+  return retryLostConnection(LEASE_RETRY_WINDOW_MS, async (repeat) => {
+    const rows = await db
+      .delete(pullRequestLifecycleClaims)
+      .where(
+        and(
+          eq(pullRequestLifecycleClaims.githubPrId, claim.githubPrId),
+          eq(pullRequestLifecycleClaims.claimToken, claim.claimToken),
+        ),
+      )
+      .returning({ githubPrId: pullRequestLifecycleClaims.githubPrId });
+    // On a repeat, no row most likely means the first attempt deleted it.
+    return rows.length > 0 || repeat;
+  });
 }
 
 export async function deleteLifecycleClaimsBefore(db: Db, before: Date): Promise<number> {
@@ -191,6 +232,20 @@ export async function setChannel(
     })
     .where(eq(pullRequests.id, id));
 }
+
+/** SQL condition: this PR has a channel. Uses the unique index, so the repo must be spelled as stored. */
+export const hasChannel = (repoFullName: SQL, number: SQL): SQL => sql`exists (
+  select 1 from ${pullRequests} as pr
+  where pr.repo_full_name = ${repoFullName} and pr.number = ${number} and pr.channel_id is not null
+)`;
+
+/** The same for a job lane (`jobPrKeys`), whose repo is lowercased, so it joins on the number alone. */
+export const laneHasChannel = (lane: SQL): SQL => sql`exists (
+  select 1 from ${pullRequests} as pr
+  where pr.number = split_part(${lane}, '#', 2)::int
+    and starts_with(${lane}, lower(pr.repo_full_name) || '#')
+    and pr.channel_id is not null
+)`;
 
 export async function claimMergeComment(db: Db, id: PrId, now: Date): Promise<boolean> {
   const rows = await db
@@ -279,9 +334,14 @@ export async function findById(db: Db, id: string): Promise<PrRow | undefined> {
   return row as PrRow | undefined;
 }
 
-export async function listOpenPullRequestsForReconciliation(db: Db): Promise<PrRow[]> {
-  const rows = await db
-    .select()
+export async function listOpenPullRequestsForReconciliation(db: Db) {
+  return db
+    .select({
+      repoFullName: pullRequests.repoFullName,
+      number: pullRequests.number,
+      githubPrId: pullRequests.githubPrId,
+      id: pullRequests.id,
+    })
     .from(pullRequests)
     .where(
       and(
@@ -293,14 +353,18 @@ export async function listOpenPullRequestsForReconciliation(db: Db): Promise<PrR
       ),
     )
     .orderBy(asc(pullRequests.repoFullName), asc(pullRequests.number));
-  return rows as PrRow[];
 }
 
 const RE_ARCHIVE_LIMIT = 500;
 
-export async function listRecentlyClosedPullRequests(db: Db, since: Date): Promise<PrRow[]> {
-  const rows = await db
-    .select()
+export async function listRecentlyClosedPullRequests(db: Db, since: Date) {
+  return db
+    .select({
+      repoFullName: pullRequests.repoFullName,
+      number: pullRequests.number,
+      githubPrId: pullRequests.githubPrId,
+      channelId: pullRequests.channelId,
+    })
     .from(pullRequests)
     .where(
       and(
@@ -311,7 +375,6 @@ export async function listRecentlyClosedPullRequests(db: Db, since: Date): Promi
     )
     .orderBy(desc(pullRequests.sourceUpdatedAt))
     .limit(RE_ARCHIVE_LIMIT);
-  return rows as PrRow[];
 }
 
 export async function findAllByRepoHeadSha(

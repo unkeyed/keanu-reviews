@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { githubLinkConfirmations, oauthStateNonces } from "../db/schema.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { createOAuthState } from "../github/oauth.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { createGithubOAuthRoute } from "./githubOAuth.ts";
 import { findByGithubId } from "./store.ts";
 
@@ -16,8 +16,10 @@ const CONFIRMATION_CODE = Buffer.alloc(24, 9).toString("base64url");
 let db: Db;
 const authenticate = vi.fn(async () => ({ id: 583231, login: "octocat" }));
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   authenticate.mockReset();
   authenticate.mockResolvedValue({ id: 583231, login: "octocat" });
 });

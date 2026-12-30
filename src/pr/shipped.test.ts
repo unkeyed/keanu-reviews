@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
-import { beforeEachDb } from "../testing/database.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { notifyShipped } from "./shipped.ts";
 import { applyPullRequestSource, prId } from "./store.ts";
@@ -9,8 +9,10 @@ import { applyPullRequestSource, prId } from "./store.ts";
 let db: Db;
 let slack: FakeSlackGateway;
 
-beforeEachDb(async (freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   slack = new FakeSlackGateway();
   await applyPullRequestSource(db, {
     repoFullName: "unkey/api",

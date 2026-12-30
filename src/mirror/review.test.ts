@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type HandlerDeps, handlers } from "#app";
 import { type ReviewEvent, jobArrivalKey, parseEvent } from "#events";
 import { mergeCommentBody } from "#pr";
@@ -8,6 +8,7 @@ import { onCheckRun, onPullRequest } from "#reviews";
 import { SlackApiError } from "#slack";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { PullRequestLifecycleBusyError } from "../pr/session.ts";
 import {
   applyPullRequestSource,
@@ -15,7 +16,6 @@ import {
   prId,
   setChannel,
 } from "../pr/store.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import {
   type IssueCommentPayload,
@@ -38,8 +38,10 @@ const handleReview = (deps: HandlerDeps, ev: ReviewEvent, arrivalKey = reviewArr
 let db: Db;
 let slack: FakeSlackGateway;
 
-beforeEachDb(async (freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   slack = new FakeSlackGateway();
   const row = (
     await applyPullRequestSource(db, {

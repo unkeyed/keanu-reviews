@@ -1,13 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handlers } from "#app";
 import { jobArrivalKey } from "#events";
 import { upsertIdentity } from "#identity";
 import { Retry } from "#lib";
 import type { Db } from "../db/client.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { applyPullRequestSource, prId, setChannel } from "../pr/store.ts";
 import { SlackApiError, keys } from "../slack/index.ts";
 import { clientMsgId, naturalKey } from "../slack/ledger.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import {
   type ReviewCommentPayload,
@@ -22,8 +22,10 @@ import { onReviewComment } from "./comments.ts";
 let db: Db;
 let slack: FakeSlackGateway;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   slack = new FakeSlackGateway();
 });
 

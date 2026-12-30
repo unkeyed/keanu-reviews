@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { githubLinkConfirmations } from "../db/schema.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { verifyOAuthState } from "../github/oauth.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { createSlackCommandRoute } from "./slackCommand.ts";
 import { createGithubLinkConfirmation, findByGithubId } from "./store.ts";
 
@@ -19,8 +19,8 @@ const sign = (body: string): string =>
 
 let db: Db;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
 });
 
 function createApp(overrides: Partial<Parameters<typeof createSlackCommandRoute>[0]> = {}) {

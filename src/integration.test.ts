@@ -1,11 +1,11 @@
 import { createHmac } from "node:crypto";
 import type { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createDispatcher, createHttpApp } from "#app";
 import type { Db } from "./db/client.ts";
+import { useTestDb } from "./db/testDb.ts";
 import { createWorker } from "./queue/worker.ts";
 import { TEST_ENV, testContext } from "./testing/context.ts";
-import { beforeEachDb } from "./testing/database.ts";
 import { FakeSlackGateway } from "./testing/fakeSlack.ts";
 import { drainQueue } from "./testing/queue.ts";
 
@@ -18,8 +18,10 @@ let worker: ReturnType<typeof createWorker>;
 let nudges = 0;
 let delivery = 0;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   slack = new FakeSlackGateway();
   const ctx = testContext(db, slack);
   worker = createWorker(db, ctx.logger, createDispatcher(ctx.deps));

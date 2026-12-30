@@ -1,14 +1,13 @@
-import { Retry } from "#lib";
+import { Retry, pause } from "#lib";
 import { SlackApiError } from "./errors.ts";
 
-export type SleepFn = (ms: number) => Promise<void>;
-const realSleep: SleepFn = (ms) => new Promise((r) => setTimeout(r, ms));
+export type SleepFn = (ms: number, signal?: AbortSignal) => Promise<void>;
 
 export async function withRateLimitRetry<T>(
   fn: () => Promise<T>,
   opts: { maxRetries: number; maxRetryDelayMs: number; sleep?: SleepFn },
 ): Promise<T> {
-  const sleep = opts.sleep ?? realSleep;
+  const sleep = opts.sleep ?? pause;
   let attempt = 0;
   for (;;) {
     try {
@@ -31,7 +30,7 @@ export async function withRateLimitRetry<T>(
 
 export function createPacer(
   minIntervalMs: number,
-  sleep: SleepFn = realSleep,
+  sleep: SleepFn = pause,
   now: () => number = Date.now,
 ) {
   const chains = new Map<string, Promise<unknown>>();

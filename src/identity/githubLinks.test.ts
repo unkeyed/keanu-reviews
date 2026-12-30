@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Db } from "#db";
 import { githubLinkConfirmations, oauthStateNonces } from "#db";
-import { beforeEachDb } from "../testing/database.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { confirmGithubLink, createGithubLinkConfirmation } from "./store.ts";
 import { findByGithubId, upsertIdentity } from "./store.ts";
 
@@ -10,8 +10,8 @@ const CODE = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
 
 let db: Db;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
 });
 
 const createPending = (over: Partial<Parameters<typeof createGithubLinkConfirmation>[1]> = {}) =>

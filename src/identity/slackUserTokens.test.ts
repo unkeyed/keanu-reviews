@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Db } from "#db";
-import { beforeEachDb } from "../testing/database.ts";
+import { useTestDb } from "../db/testDb.ts";
 import {
   deleteSlackUserToken,
   getSlackUserTokenRow,
@@ -10,8 +10,8 @@ import {
 
 let db: Db;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
 });
 
 describe("Slack user tokens", () => {

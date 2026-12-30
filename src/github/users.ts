@@ -33,6 +33,9 @@ export type PullRequestFetcher = (
 const EMAIL_CACHE_MS = 5 * 60_000;
 const EMAIL_CACHE_ENTRIES = 5_000;
 
+const PR_FOR_SHA_CACHE_MS = 60_000;
+const PR_FOR_SHA_CACHE_ENTRIES = 1_000;
+
 const PAGE_LIMIT = 10;
 
 type GithubUserResponse = { id?: unknown; login?: unknown };
@@ -225,28 +228,49 @@ export function createCiReadinessFetcher(
   };
 }
 
+/**
+ * Open PRs whose head is this commit. GitHub also lists the merged PR behind a
+ * commit on main and open PRs that merely contain it; CI there is not theirs.
+ *
+ * An empty answer is cached too. A PR opened after it still gets its alert: its
+ * own event stores the head before reading CI, so it sees the finished check.
+ */
 export function createPrForShaFetcher(
   auth: InstallationAuth,
   installationId: string,
   options: GithubRequestOptions = {},
 ): PrForShaFetcher {
-  return async (repoFullName: string, sha: string) => {
+  const lookups = ttlCache<string, number[]>({
+    ttlMs: PR_FOR_SHA_CACHE_MS,
+    maxEntries: PR_FOR_SHA_CACHE_ENTRIES,
+  });
+  return (repoFullName: string, sha: string) => {
     const path = `/repos/${encodedRepoPath(repoFullName)}/commits/${encodeURIComponent(sha)}/pulls`;
-    const body = await githubGetJson<unknown>(auth, installationId, path, options);
-    if (body === undefined) return [];
-    if (!Array.isArray(body)) throw invalidResponse(path);
+    return lookups.get(path, async () => {
+      const body = await githubGetJson<unknown>(auth, installationId, path, options);
+      if (body === undefined) return [];
+      if (!Array.isArray(body)) throw invalidResponse(path);
 
-    const numbers: number[] = [];
-    for (const pullRequest of body) {
-      if (
-        typeof pullRequest !== "object" ||
-        pullRequest === null ||
-        !Number.isInteger((pullRequest as { number?: unknown }).number)
-      ) {
-        throw invalidResponse(path);
+      const numbers: number[] = [];
+      for (const entry of body) {
+        const pullRequest = entry as {
+          number?: unknown;
+          state?: unknown;
+          head?: { sha?: unknown } | null;
+        } | null;
+        const headSha = pullRequest?.head?.sha;
+        if (
+          !Number.isInteger(pullRequest?.number) ||
+          typeof pullRequest?.state !== "string" ||
+          typeof headSha !== "string"
+        ) {
+          throw invalidResponse(path);
+        }
+        if (pullRequest.state === "open" && headSha === sha) {
+          numbers.push(pullRequest.number as number);
+        }
       }
-      numbers.push((pullRequest as { number: number }).number);
-    }
-    return numbers;
+      return numbers;
+    });
   };
 }

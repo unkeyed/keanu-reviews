@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Db } from "#db";
+import { useTestDb } from "../db/testDb.ts";
 import { createGithubEmailFetcher } from "../github/users.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { resolveSlackUser } from "./resolve.ts";
 import { findSlackUsersByGithubLogins, upsertIdentity } from "./store.ts";
 
 let db: Db;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
 });
 
 describe("findSlackUsersByGithubLogins", () => {

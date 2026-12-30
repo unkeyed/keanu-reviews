@@ -1,11 +1,11 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDispatcher } from "#app";
 import type { JobRow } from "#db";
-import { Retry, createLogger, leaseWaitMs } from "#lib";
+import { Permanent, Retry, createLogger, leaseWaitMs } from "#lib";
 import type { Db } from "../db/client.ts";
-import { jobs } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { jobs, pullRequests } from "../db/schema.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { createGithubEmailFetcher } from "../github/users.ts";
 import { applyPullRequestSource, claimPullRequestLifecycle, prId } from "../pr/store.ts";
 import { keys } from "../slack/catalog.ts";
@@ -38,17 +38,13 @@ const opened = async () => ({
     },
   },
 });
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+useTestDb((database) => {
+  db = database;
 });
 
 afterEach(async () => {
   vi.useRealTimers();
-  await close();
 });
 
 const quiet = () => createLogger("error");
@@ -391,6 +387,84 @@ describe("worker concurrency", () => {
     await loop.stop();
   });
 
+  describe("jobs that can create a channel", () => {
+    const withChannel = (n: number) =>
+      db.insert(pullRequests).values({
+        id: `unkey/api#${n}`,
+        repoFullName: "unkey/api",
+        number: n,
+        githubPrId: n,
+        channelId: `C${n}`,
+        currentState: "pr",
+      });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+    it("lets a burst of opens hold only four slots, and runs every held-back job in turn", async () => {
+      await withChannel(50);
+      await withChannel(51);
+      await queued(["o1", 1], ["o2", 2], ["o3", 3], ["o4", 4], ["o5", 5], ["o5-next", 5]);
+      await queued(["c1", 50], ["c2", 51]);
+      const held = heldJobs();
+      const loop = startWorker(createWorker(db, quiet(), held.dispatch), quiet(), 32);
+      loop.wake();
+
+      await vi.waitFor(() => expect(held.started).toHaveLength(6));
+      await settle();
+      expect([...held.started].sort()).toEqual(["c1", "c2", "o1", "o2", "o3", "o4"]);
+
+      // An ordinary job finishing frees no channel slot; a held one does, and the oldest goes next.
+      held.release("c1");
+      await vi.waitFor(async () => expect((await statuses()).c1).toBe("done"));
+      await settle();
+      expect(held.started).toHaveLength(6);
+      held.release("o2");
+      await vi.waitFor(() => expect(held.started.slice(6)).toEqual(["o5"]));
+      held.release("o1");
+      await vi.waitFor(async () => expect((await statuses()).o1).toBe("done"));
+      await settle();
+      expect(held.started.slice(6)).toEqual(["o5"]);
+      held.release("o5");
+      await vi.waitFor(() => expect(held.started.slice(6)).toEqual(["o5", "o5-next"]));
+
+      for (const id of ["o3", "o4", "o5-next", "c2"]) held.release(id);
+      await loop.stop();
+      expect(new Set(Object.values(await statuses()))).toEqual(new Set(["done"]));
+    });
+
+    it("gives the slot back when such a job fails", async () => {
+      await queued(["o1", 1], ["o2", 2], ["o3", 3], ["o4", 4], ["o5", 5]);
+      const started: string[] = [];
+      const loop = startWorker(
+        createWorker(db, quiet(), async (job) => {
+          started.push(job.id);
+          if (job.id !== "o5") throw new Permanent("no");
+        }),
+        quiet(),
+        32,
+      );
+      loop.wake();
+      await vi.waitFor(async () => expect((await statuses()).o5).toBe("done"));
+      expect(started).toEqual(["o1", "o2", "o3", "o4", "o5"]);
+      await loop.stop();
+    });
+
+    it.each([1, 2, 3, 4])("still fills all %i slots with them when set that low", async (slots) => {
+      await queued(["o1", 1], ["o2", 2], ["o3", 3], ["o4", 4], ["o5", 5]);
+      const held = heldJobs();
+      const loop = startWorker(createWorker(db, quiet(), held.dispatch), quiet(), slots);
+      loop.wake();
+      await vi.waitFor(() => expect(held.started).toHaveLength(slots));
+      for (const id of ["o1", "o2", "o3", "o4", "o5"]) {
+        await vi.waitFor(() => expect(held.started).toContain(id));
+        held.release(id);
+      }
+      await vi.waitFor(async () =>
+        expect(new Set(Object.values(await statuses()))).toEqual(new Set(["done"])),
+      );
+      await loop.stop();
+    });
+  });
+
   it("stop waits for the running jobs and claims no more", async () => {
     await queued(["s1", 1], ["s2", 1], ["s3", 2]);
     const held = heldJobs();
@@ -547,7 +621,9 @@ describe("worker loop", () => {
     const claim = vi.fn(
       () =>
         new Promise<Claimed | undefined>((resolve) => {
-          finishers.push((more) => resolve(more ? { settled: job } : undefined));
+          finishers.push((more) =>
+            resolve(more ? { needsChannel: false, settled: job } : undefined),
+          );
         }),
     );
     return { claim, finish: (more: boolean) => finishers.shift()?.(more), finishJob };
@@ -598,7 +674,7 @@ describe("worker loop", () => {
       polls.push(Date.now() - start);
       if (queued === 0) return undefined;
       queued -= 1;
-      return { settled: Promise.resolve() };
+      return { needsChannel: false, settled: Promise.resolve() };
     });
     const loop = startWorker({ claim }, quiet(), 4);
 

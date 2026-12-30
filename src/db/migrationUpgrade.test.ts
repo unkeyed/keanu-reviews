@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { jobPrKeys } from "#events";
 import type { PrId } from "#lib";
 import type { LedgerKind } from "../slack/catalog.ts";
@@ -10,7 +10,7 @@ import type { Db } from "./client.ts";
 import * as schema from "./schema.ts";
 import { migrationFiles, migrationStatements } from "./testDb.ts";
 
-const clients: PGlite[] = [];
+let client: PGlite;
 
 async function applyMigration(client: PGlite, fileName: string): Promise<void> {
   for (const statement of migrationStatements(fileName)) await client.exec(statement);
@@ -27,14 +27,19 @@ function legacyClientMessageId(naturalKey: string): string {
   ].join("-");
 }
 
-afterEach(async () => {
-  await Promise.all(clients.splice(0).map((client) => client.close()));
+beforeAll(async () => {
+  client = new PGlite();
+  await client.waitReady;
+});
+afterAll(() => client?.close());
+
+beforeEach(async () => {
+  // Start each upgrade with an empty schema, preserving migration commit boundaries.
+  await client.exec("drop schema public cascade; create schema public");
 });
 
 describe("incremental legacy-schema upgrade", () => {
   it("consolidates already-attempted messages and repository-rename PR history", async () => {
-    const client = new PGlite();
-    clients.push(client);
     await applyMigration(client, "0000_init.sql");
 
     await client.exec(`
@@ -245,8 +250,6 @@ describe("incremental legacy-schema upgrade", () => {
 
 describe("job lanes upgrade", () => {
   it("backfills the PR lanes of jobs that can still run, as new deliveries get them", async () => {
-    const client = new PGlite();
-    clients.push(client);
     for (const file of migrationFiles()) if (file < "0010") await applyMigration(client, file);
     const repository = { full_name: "Unkey/API" };
     const pr = (number: unknown) => JSON.stringify({ repository, pull_request: { number } });

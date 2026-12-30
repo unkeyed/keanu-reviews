@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertIdentity } from "#identity";
 import { Permanent, Retry, createLogger } from "#lib";
 import { findByRepoNumber } from "#pr";
 import type { Db } from "../db/client.ts";
 import type { JobRow } from "../db/schema.ts";
-import { beforeEachDb } from "../testing/database.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { createDispatcher } from "./handlers.ts";
@@ -12,8 +12,10 @@ import { createDispatcher } from "./handlers.ts";
 let db: Db;
 let slack: FakeSlackGateway;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   slack = new FakeSlackGateway();
 });
 

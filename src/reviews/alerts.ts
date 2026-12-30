@@ -12,7 +12,7 @@ import type { ChannelPr, PrSession } from "#pr";
 import {
   type SourceStamp,
   cancelForReviewer,
-  findReminderForReviewer,
+  findRemindersForReviewers,
   pushReminderDue,
   scheduleReminder,
 } from "#reminders";
@@ -48,11 +48,11 @@ const ABSENT_CI_ATTEMPTS = 4;
 
 interface Alertable {
   reviewer: Reviewer;
-  reminder: ReminderRow | undefined;
+  reminder: Pick<ReminderRow, "status" | "generation"> | undefined;
   restart: boolean;
 }
 
-const ended = (reminder: ReminderRow) =>
+const ended = (reminder: Pick<ReminderRow, "status">) =>
   reminder.status === "cancelled" || reminder.status === "failed";
 
 export async function onPullRequest(
@@ -147,9 +147,14 @@ async function alertable(
   reviewers: readonly Reviewer[],
   revive: boolean,
 ): Promise<Alertable[]> {
+  const byReviewer = await findRemindersForReviewers(
+    deps.db,
+    prId,
+    reviewers.map((reviewer) => reviewer.id),
+  );
   const out: Alertable[] = [];
   for (const reviewer of reviewers) {
-    const reminder = await findReminderForReviewer(deps.db, prId, reviewer.id);
+    const reminder = byReviewer.get(reviewer.id);
     const restart = !reminder || (revive && ended(reminder));
     const settled =
       !restart &&

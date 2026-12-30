@@ -61,10 +61,21 @@ const sourceFiles = walk(SRC)
   .filter((f) => !f.startsWith("testing/"))
   .sort();
 
-const read = (file: string) => readFileSync(join(SRC, file), "utf8");
+// All architecture checks inspect the same immutable source tree for this run.
+const parsed = new Map<string, ts.SourceFile>();
+function parse(file: string): ts.SourceFile {
+  const cached = parsed.get(file);
+  if (cached) return cached;
+  const text = readFileSync(join(SRC, file), "utf8");
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  parsed.set(file, source);
+  return source;
+}
+
+const read = (file: string) => parse(file).text;
 
 function literals(file: string): string[] {
-  const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+  const source = parse(file);
   const out: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) out.push(node.text);
@@ -187,7 +198,7 @@ const BRAND_MINTERS: Record<string, string> = {
 function brandCasts(): string[] {
   const out: string[] = [];
   for (const file of sourceFiles) {
-    const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+    const source = parse(file);
     const visit = (node: ts.Node): void => {
       if (
         (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
@@ -270,7 +281,7 @@ interface ImportRef {
 }
 
 function imports(file: string, includeReexports = true): ImportRef[] {
-  const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+  const source = parse(file);
   return source.statements.flatMap((s): ImportRef[] => {
     if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier)) {
       const clause = s.importClause;

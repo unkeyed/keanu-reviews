@@ -18,14 +18,14 @@ import {
   releasePullRequestLifecycle,
   setChannel,
 } from "../pr/store.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import type { Db } from "./client.ts";
 import { jobs, messages, processedDeliveries, reminders } from "./schema.ts";
+import { useTestDb } from "./testDb.ts";
 
 let db: Db;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
 });
 
 describe("pull_requests", () => {

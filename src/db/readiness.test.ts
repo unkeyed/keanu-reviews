@@ -1,18 +1,31 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDbReadyCheck } from "./readiness.ts";
 import { createTestDb } from "./testDb.ts";
 
-const cleanups: (() => Promise<void>)[] = [];
+let testDb: Awaited<ReturnType<typeof createTestDb>>;
 
-afterEach(async () => {
-  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
+beforeAll(async () => {
+  testDb = await createTestDb();
 });
+
+afterAll(async () => {
+  await testDb?.client.close();
+});
+
+// Keep each destructive schema probe inside its own transaction. A failed
+// readiness query aborts that transaction, so always roll back before reuse.
+async function expectMissingTable(table: string) {
+  await testDb.client.exec("begin");
+  try {
+    await testDb.client.exec(`drop table "${table}"`);
+    await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(new RegExp(table, "i"));
+  } finally {
+    await testDb.client.exec("rollback");
+  }
+}
 
 describe("database readiness", () => {
   it("accepts the complete migrated schema", async () => {
-    const testDb = await createTestDb();
-    cleanups.push(() => testDb.client.close());
-
     await expect(createDbReadyCheck(testDb.db)()).resolves.toBeUndefined();
   });
 
@@ -22,19 +35,11 @@ describe("database readiness", () => {
     "github_link_confirmations",
     "oauth_state_nonces",
     "slack_user_tokens",
-  ])("rejects a database missing table %s", async (table) => {
-    const testDb = await createTestDb();
-    cleanups.push(() => testDb.client.close());
-    await testDb.client.exec(`drop table ${table}`);
-
-    await expect(createDbReadyCheck(testDb.db)()).rejects.toThrow(new RegExp(table, "i"));
-  });
+  ])("rejects a database missing table %s", expectMissingTable);
 });
 
 describe("database readiness coverage", () => {
   it("rejects a database missing any column of any migrated table", async () => {
-    const testDb = await createTestDb();
-    cleanups.push(() => testDb.client.close());
     const check = createDbReadyCheck(testDb.db);
     const { rows } = await testDb.client.query<{ table_name: string; column_name: string }>(
       `select table_name, column_name from information_schema.columns

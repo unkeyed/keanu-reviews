@@ -1,9 +1,10 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import type { PGlite } from "@electric-sql/pglite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { jobs } from "../db/schema.ts";
-import { beforeEachDb } from "../testing/database.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { createGithubWebhookRoute } from "./webhook.ts";
 
 const SECRET = "whsec_test";
@@ -15,8 +16,10 @@ let db: Db;
 let app: ReturnType<typeof createGithubWebhookRoute>;
 let nudge: ReturnType<typeof vi.fn<() => void>>;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   nudge = vi.fn<() => void>();
   app = createGithubWebhookRoute({
     db,
@@ -132,5 +135,68 @@ describe("github webhook route", () => {
     expect(res.status).toBe(200);
     expect(await jobCount()).toBe(1);
     expect(nudge).toHaveBeenCalledOnce();
+  });
+
+  describe("when the database connection is lost", () => {
+    const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    const deliver = (id: string) => {
+      const b = body();
+      return post(b, {
+        "x-hub-signature-256": sign(b),
+        "x-github-event": "pull_request",
+        "x-github-delivery": id,
+      });
+    };
+    /** Intercepts the job insert only; PGlite also calls `query` for its own setup. */
+    const onSave = (save: (run: () => Promise<unknown>) => Promise<unknown>) => {
+      const { $client: client } = db as unknown as { $client: PGlite };
+      const query = client.query.bind(client);
+      vi.spyOn(client, "query").mockImplementation(async (...args) => {
+        const run = () => query(...args);
+        return (await (args[0].includes('insert into "jobs"') ? save(run) : run())) as never;
+      });
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("holds the delivery and saves it once the database is back", async () => {
+      let failures = 2;
+      onSave(async (run) => {
+        if (failures-- > 0) throw refused;
+        return run();
+      });
+      expect((await deliver("d-outage")).status).toBe(202);
+      expect(await jobCount()).toBe(1);
+      expect(nudge).toHaveBeenCalledOnce();
+    });
+
+    it("keeps one job when the save landed but its reply was lost", async () => {
+      let lost = false;
+      onSave(async (run) => {
+        const result = await run();
+        if (lost) return result;
+        lost = true;
+        throw refused;
+      });
+      expect((await deliver("d-lost-reply")).status).toBe(200);
+      expect(await jobCount()).toBe(1);
+    });
+
+    it("fails at once past the limit on waiting deliveries", async () => {
+      let down = true;
+      let tries = 0;
+      onSave(async (run) => {
+        tries++;
+        if (down) throw refused;
+        return run();
+      });
+      const waiting = Array.from({ length: 200 }, (_, i) => deliver(`d-wait-${i}`));
+      await vi.waitFor(() => expect(tries).toBeGreaterThanOrEqual(200));
+      const started = performance.now();
+      expect((await deliver("d-over")).status).toBe(500);
+      expect(performance.now() - started).toBeLessThan(2_000);
+      down = false;
+      const statuses = await Promise.all(waiting.map(async (res) => (await res).status));
+      expect(new Set(statuses)).toEqual(new Set([202]));
+    });
   });
 });

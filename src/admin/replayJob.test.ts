@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ConfigError } from "#config";
 import type { Db } from "../db/client.ts";
 import { jobs } from "../db/schema.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { testContext } from "../testing/context.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { enqueueTestJob } from "../testing/queue.ts";
 import { runReplayJobCli } from "./replayJob.ts";
@@ -19,7 +19,7 @@ async function failedJob(id: string, raw: unknown = { kept: true }): Promise<voi
 }
 
 describe("replay job CLI", () => {
-  beforeEachDb((freshDb) => {
+  useTestDb((freshDb) => {
     db = freshDb;
   });
 

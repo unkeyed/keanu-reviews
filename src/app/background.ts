@@ -52,9 +52,9 @@ export function startBackground(ctx: AppContext): { nudge: () => void; stop: () 
     });
   const daily = every({
     delayMs: () => millisecondsUntilUtcHour(new Date(), DAILY_RECONCILE_HOUR_UTC),
-    run: () =>
+    run: (signal) =>
       Promise.all([
-        isolated("reconcile closed pull requests", reconcile),
+        isolated("reconcile closed pull requests", () => reconcile(signal)),
         isolated("prune job history", () => pruneHistory(db, logger)),
       ]),
     logger,

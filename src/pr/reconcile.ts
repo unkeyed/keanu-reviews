@@ -1,6 +1,7 @@
+import type { PullRequestRow } from "#db";
 import { isTerminal, reconcileArrivalKey } from "#events";
 import type { PullRequestSnapshot, PullRequestSnapshotFetcher } from "#github";
-import { RateLimited, errMessage } from "#lib";
+import { RateLimited, Retry, errMessage, pause } from "#lib";
 import type { PrDeps } from "./converge.ts";
 import { PullRequestLifecycleBusyError, session } from "./session.ts";
 import {
@@ -33,12 +34,21 @@ export interface ReconciliationSummary {
   overlapped: boolean;
   /** Terminal PRs whose channel had drifted open (late write) and was re-archived. */
   reArchived: number;
+  /** Recently closed PRs the re-archive sweep did not get to: shutdown, or a very large workspace. */
+  reArchiveUnchecked: number;
 }
 
 const RE_ARCHIVE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 const MAX_BACKOFF_MS = 120_000;
 const MAX_RATE_LIMIT_RETRIES = 3;
+
+// conversations.info is tier 3 (50+/min) and live traffic uses it too. A burst of
+// 20 then one per 2.5 s is at most 44 in any minute.
+const CHECK_BURST = 20;
+const CHECK_INTERVAL_MS = 2_500;
+/** Up to this many closed PRs are asked about one by one, which takes under four minutes. */
+const DIRECT_CHECK_MAX = 100;
 
 const ZERO: ReconciliationSummary = {
   checked: 0,
@@ -52,7 +62,10 @@ const ZERO: ReconciliationSummary = {
   rateLimited: false,
   overlapped: false,
   reArchived: 0,
+  reArchiveUnchecked: 0,
 };
+
+type ReArchiveRow = Pick<PrRow, "repoFullName" | "number" | "githubPrId" | "channelId">;
 
 function channelArchived(row: PrRow): boolean {
   return row.appliedState !== null && isTerminal(row.appliedState);
@@ -67,10 +80,10 @@ function outcomeOf(snapshot: PullRequestSnapshot): "merged" | "closed" | undefin
 export function createClosedPullRequestReconciliation(
   deps: PrDeps,
   fetchSnapshot: PullRequestSnapshotFetcher,
-): () => Promise<ReconciliationSummary> {
+): (signal?: AbortSignal) => Promise<ReconciliationSummary> {
   let inProgress = false;
 
-  return async function runClosedPullRequestReconciliation() {
+  return async function runClosedPullRequestReconciliation(signal) {
     if (inProgress) {
       const overlapped = { ...ZERO, overlapped: true };
       deps.logger.info("pull request reconciliation skipped; another run is in progress", {
@@ -81,7 +94,7 @@ export function createClosedPullRequestReconciliation(
 
     inProgress = true;
     try {
-      return await reconcile(deps, fetchSnapshot);
+      return await reconcile(deps, fetchSnapshot, signal);
     } finally {
       inProgress = false;
     }
@@ -91,10 +104,11 @@ export function createClosedPullRequestReconciliation(
 async function reconcile(
   deps: PrDeps,
   fetchSnapshot: PullRequestSnapshotFetcher,
+  signal: AbortSignal | undefined,
 ): Promise<ReconciliationSummary> {
   const { logger } = deps;
   const rows = await listOpenPullRequestsForReconciliation(deps.db);
-  const result = { ...ZERO };
+  const result = { ...ZERO, stillOpen: 0 };
 
   for (const [index, row] of rows.entries()) {
     const fields = {
@@ -152,16 +166,17 @@ async function reconcile(
     }
   }
 
-  await reArchiveDriftedChannels(deps, result);
+  await reArchiveDriftedChannels(deps, result, signal);
 
-  logger.info("pull request reconciliation finished", { ...result });
-  return result;
+  const { stillOpen, ...summary } = result;
+  logger.info("pull request reconciliation finished", { ...summary, stillOpen });
+  return summary;
 }
 
 async function fetchWaitingOutShortLimits(
   deps: PrDeps,
   fetchSnapshot: PullRequestSnapshotFetcher,
-  row: PrRow,
+  row: Pick<PullRequestRow, "repoFullName" | "number">,
 ): ReturnType<PullRequestSnapshotFetcher> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -182,17 +197,86 @@ async function fetchWaitingOutShortLimits(
   }
 }
 
+/**
+ * Picks which closed PRs to check, most recent first. Asking Slack about every
+ * channel costs one call per PR, so a long list first names the open channels
+ * and only those are confirmed. The listing costs one call per ~1,000 channels
+ * in the workspace, archived ones included, which is why a short list asks directly.
+ *
+ * Only a complete listing may rule a channel out. After a failed one every PR is
+ * checked directly. A workspace too big to list in half a call per PR gets direct
+ * checks with what is left, so its size never costs more than one call per PR.
+ *
+ * PR channels are created public. One that was made private since is missing from
+ * the listing, so a long list leaves it as it is.
+ */
+async function pickReArchiveChecks(
+  deps: PrDeps,
+  rows: ReArchiveRow[],
+  signal: AbortSignal | undefined,
+): Promise<{ picked: ReArchiveRow[]; dropped: number }> {
+  if (rows.length <= DIRECT_CHECK_MAX || signal?.aborted) return { picked: rows, dropped: 0 };
+  const list = await deps.slack.listOpenChannels({
+    maxCalls: Math.floor(rows.length / 2),
+    signal,
+  });
+  const { outcome, calls, err } = list;
+  const isSeenOpen = (row: ReArchiveRow) => row.channelId !== null && list.open.has(row.channelId);
+  const seenOpen = rows.filter(isSeenOpen);
+  const fields = { closed: rows.length, seenOpen: seenOpen.length, calls };
+  if (outcome === "complete") {
+    deps.logger.info("re-archive sweep listed the open channels", fields);
+    return { picked: seenOpen, dropped: 0 };
+  }
+  if (outcome === "aborted") return { picked: rows, dropped: 0 };
+  deps.logger.warn("re-archive sweep could not list every open channel; checking PRs directly", {
+    ...fields,
+    outcome,
+    err,
+  });
+  const ordered = [...seenOpen, ...rows.filter((row) => !isSeenOpen(row))];
+  const dropped = outcome === "page_limit" ? calls : 0;
+  return { picked: ordered.slice(0, rows.length - dropped), dropped };
+}
+
 async function reArchiveDriftedChannels(
   deps: PrDeps,
   result: ReconciliationSummary,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
-  const { slack, logger } = deps;
   const since = new Date(Date.now() - RE_ARCHIVE_WINDOW_MS);
   const rows = await listRecentlyClosedPullRequests(deps.db, since);
-  for (const row of rows) {
-    const channelId = row.channelId;
-    if (!channelId) continue;
-    const fields = { repoFullName: row.repoFullName, number: row.number, channelId };
+  const { picked, dropped } = await pickReArchiveChecks(deps, rows, signal);
+  let checked = 0;
+  for (const row of picked) {
+    if (checked >= CHECK_BURST) await pause(CHECK_INTERVAL_MS, signal);
+    if (signal?.aborted) break;
+    if (!(await reArchiveIfDrifted(deps, row, result, signal))) break;
+    checked += 1;
+  }
+  result.reArchiveUnchecked = dropped + picked.length - checked;
+  if (result.reArchiveUnchecked > 0) {
+    deps.logger.warn("re-archive sweep left PRs unchecked until the next run", {
+      closed: rows.length,
+      checked,
+      unchecked: result.reArchiveUnchecked,
+      stopping: signal?.aborted ?? false,
+    });
+  }
+}
+
+/** Returns false if shutdown cut the check short. */
+async function reArchiveIfDrifted(
+  deps: PrDeps,
+  row: ReArchiveRow,
+  result: ReconciliationSummary,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const { slack, logger } = deps;
+  const channelId = row.channelId;
+  if (!channelId) return true;
+  const fields = { repoFullName: row.repoFullName, number: row.number, channelId };
+  for (let attempt = 1; ; attempt++) {
     try {
       await session(deps, { kind: "existing", githubPrId: row.githubPrId }, async (s) => {
         const fresh = await s.channelPr();
@@ -204,9 +288,18 @@ async function reArchiveDriftedChannels(
         result.reArchived += 1;
         logger.info("re-archived PR channel that drifted open after a late write", fields);
       });
+      return true;
     } catch (error) {
       if (error instanceof PullRequestLifecycleBusyError) {
         logger.info("re-archive sweep skipped; lifecycle already in progress", fields);
+        return true;
+      }
+      const waitMs = error instanceof Retry ? error.retryAfterMs : undefined;
+      if (waitMs !== undefined && waitMs <= MAX_BACKOFF_MS && attempt <= MAX_RATE_LIMIT_RETRIES) {
+        // The session has ended, so this wait holds no PR lease.
+        logger.info("re-archive sweep rate limit backoff", { ...fields, waitMs, attempt });
+        await pause(waitMs, signal);
+        if (signal?.aborted) return false;
         continue;
       }
       result.failed += 1;
@@ -214,15 +307,16 @@ async function reArchiveDriftedChannels(
         ...fields,
         err: errMessage(error),
       });
+      return true;
     }
   }
 }
 
 async function applySnapshot(
   deps: PrDeps,
-  row: PrRow,
+  row: Pick<PullRequestRow, "id" | "repoFullName" | "number" | "githubPrId">,
   fetched: Awaited<ReturnType<PullRequestSnapshotFetcher>>,
-  result: ReconciliationSummary,
+  result: ReconciliationSummary & { stillOpen: number },
 ): Promise<void> {
   const { logger } = deps;
   const fields = {
@@ -241,7 +335,7 @@ async function applySnapshot(
   const outcome = outcomeOf(snapshot);
   if (!outcome) {
     result.skipped += 1;
-    logger.debug("pull request reconciliation skipped; pull request still open", fields);
+    result.stillOpen += 1;
     return;
   }
 

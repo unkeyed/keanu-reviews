@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { oauthStateNonces, slackUserTokens } from "../db/schema.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { createOAuthState } from "../github/oauth.ts";
 import { createTokenCipher } from "../lib/tokenCipher.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { createSlackOAuthRoute } from "./slackOAuth.ts";
 import { getSlackUserTokenRow } from "./store.ts";
 
@@ -18,8 +18,10 @@ const cipher = createTokenCipher(ENC_KEY);
 let db: Db;
 const exchangeCode = vi.fn();
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   exchangeCode.mockReset();
   exchangeCode.mockResolvedValue({
     authedUserId: "U7",

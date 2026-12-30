@@ -1,13 +1,14 @@
+import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
-import { describe, expect, it, vi } from "vitest";
-import { jobArrivalKey, reconcileArrivalKey } from "#events";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { jobArrivalKey, nextState, reconcileArrivalKey } from "#events";
 import { upsertIdentity } from "#identity";
 import { type ArrivalKey, Retry, createLogger } from "#lib";
 import { scheduleReminder } from "#reminders";
 import { SlackApiError, keys } from "#slack";
 import type { Db } from "../db/client.ts";
 import { identities, pullRequests, reminders } from "../db/schema.ts";
-import { beforeEachDb } from "../testing/database.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { type PullRequestPayload, pullRequestEvent } from "../testing/events.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
@@ -25,9 +26,13 @@ import {
 
 let db: Db;
 let slack: FakeSlackGateway;
+let client: PGlite;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database, client_) => {
+  db = database;
+  client = client_;
+});
+beforeEach(async () => {
   slack = new FakeSlackGateway();
 });
 
@@ -301,6 +306,39 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
       pullRequestEvent(payload("synchronize", { draft: true, updated_at: "2026-08-11T12:01:00Z" })),
     );
     expect(slack.channel("C1")?.name).toBe("draft-1423-oz-unkey-api-add-auth");
+  });
+
+  it("applies open hints like nextState and advances only fresh metadata", async () => {
+    let number = 0;
+    for (const stored of [undefined, "draft", "pr", "closed", "merged"] as const) {
+      for (const draft of [false, true]) {
+        number++;
+        if (stored) {
+          await applyPullRequestSource(db, {
+            repoFullName: "unkey/api",
+            number,
+            githubPrId: number,
+            currentState: stored,
+          });
+        }
+        const hint = payload("synchronize", { id: number, number, draft });
+        await convergePullRequest(deps(), pullRequestEvent(hint), arrival("b"));
+        const stale = payload("edited", {
+          id: number,
+          number,
+          draft: !draft,
+          head: { sha: "old" },
+        });
+        const result = await convergePullRequest(deps(), pullRequestEvent(stale), arrival("a"));
+        expect(result?.accepted).toBe(false);
+        expect(await findByRepoNumber(db, "unkey/api", number)).toMatchObject({
+          currentState: nextState(stored, { kind: "open-hint", draft }),
+          headSha: "sha1",
+          sourceUpdatedAt: new Date(hint.pull_request.updated_at),
+          sourceArrivalKey: "b",
+        });
+      }
+    }
   });
 
   it("does not revive a merged PR from a stray synchronize", async () => {
@@ -840,6 +878,16 @@ describe("PR session", () => {
       snapshot: pullRequestEvent(payload("synchronize", over)).pr,
       cause: { kind: "child" },
     }) as const;
+
+  it("shares one snapshot lookup across ready and channel accessors", async () => {
+    await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
+    await session(deps(), child(), async (s) => {
+      const query = vi.spyOn(client, "query");
+      const [ready, row] = await Promise.all([s.ready(), s.channelPr(), s.channel()]);
+      expect(row.channelId).toBe(ready.channelId);
+      expect(query).toHaveBeenCalledTimes(1);
+    });
+  });
 
   it("builds a missing channel and root when a child event asks for a ready PR", async () => {
     const ready = await session(deps(), child(), (s) => s.ready());

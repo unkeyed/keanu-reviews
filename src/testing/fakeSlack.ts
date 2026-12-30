@@ -2,6 +2,7 @@ import type { ClientMsgId } from "#lib";
 import {
   type LeaveOutcome,
   type MessageImage,
+  type OpenChannelList,
   type Poster,
   type RefusedInvite,
   type RenderedMessage,
@@ -91,6 +92,12 @@ export class FakeSlackGateway implements SlackGateway {
   }
   async isArchived(channelId: string): Promise<boolean | undefined> {
     return this.channel(channelId)?.archived;
+  }
+  async listOpenChannels(
+    _opts: Parameters<SlackGateway["listOpenChannels"]>[0],
+  ): Promise<OpenChannelList> {
+    const open = new Set(this.channels.filter((c) => !c.archived).map((c) => c.id));
+    return { open, outcome: "complete", calls: 1 };
   }
   async invite(channelId: string, requested: readonly string[]): Promise<RefusedInvite[]> {
     const refused = requested.flatMap((userId) => {

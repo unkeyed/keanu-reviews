@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../db/client.ts";
 import { type JobRow, pullRequests } from "../db/schema.ts";
+import { useTestDb } from "../db/testDb.ts";
 import type { CrossReview } from "../pr/crossReview.ts";
-import { beforeEachDb } from "../testing/database.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { createDispatcher } from "./handlers.ts";
@@ -12,8 +12,10 @@ let slack: FakeSlackGateway;
 let posted: { repo: string; number: number; body: string }[];
 let failNextPost: boolean;
 
-beforeEachDb((freshDb) => {
-  db = freshDb;
+useTestDb((database) => {
+  db = database;
+});
+beforeEach(async () => {
   slack = new FakeSlackGateway();
   posted = [];
   failNextPost = false;
