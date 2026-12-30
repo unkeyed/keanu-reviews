@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertIdentity } from "#identity";
 import type { PrId } from "#lib";
 import {
@@ -13,7 +13,7 @@ import {
 import { createLedger, keys } from "#slack";
 import type { Db } from "../db/client.ts";
 import { reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import type { CiReadiness } from "../github/ci.ts";
 import {
   applyPullRequestSource,
@@ -30,7 +30,6 @@ import { scanDue } from "./scan.ts";
 let db: Db;
 let client: Awaited<ReturnType<typeof createTestDb>>["client"];
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 let clock: number;
 
 const HOURS = 12;
@@ -40,11 +39,11 @@ const BATCH = 50;
 const PR = prId("unkey/api", 1);
 const MONDAY = Date.parse("2026-08-10T00:00:00Z");
 
+useTestDb((database, client_) => {
+  db = database;
+  client = client_;
+});
 beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  client = t.client;
-  close = () => t.client.close();
   slack = new FakeSlackGateway();
   clock = MONDAY;
   const row = (
@@ -57,7 +56,6 @@ beforeEach(async () => {
   ).row;
   await setChannel(db, row.id, "C1", "ts-root");
 });
-afterEach(() => close());
 
 const scan = (over: Partial<ReviewDeps> = {}) =>
   scanDue(handlerDeps(db, slack, { clock: { now: () => new Date(clock) }, ...over }));

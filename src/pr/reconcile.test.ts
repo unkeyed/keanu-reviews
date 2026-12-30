@@ -4,7 +4,7 @@ import type { Logger } from "#lib";
 import { scheduleReminder } from "#reminders";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import type { InstallationAuth } from "../github/auth.ts";
 import { GithubApiError } from "../github/http.ts";
 import {
@@ -22,20 +22,18 @@ import { claimPullRequestLifecycle, findByRepoNumber, prId } from "./store.ts";
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 let events: { level: string; msg: string; fields?: Record<string, unknown> }[];
 
+useTestDb((database) => {
+  db = database;
+});
 beforeEach(async () => {
-  const testDb = await createTestDb();
-  db = testDb.db;
-  close = () => testDb.client.close();
   slack = new FakeSlackGateway();
   events = [];
 });
 
 afterEach(async () => {
   vi.useRealTimers();
-  await close();
 });
 
 function logger(): Logger {

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HandlerDeps } from "#app";
 import { jobArrivalKey } from "#events";
 import { upsertIdentity } from "#identity";
@@ -7,7 +7,7 @@ import { createLogger } from "#lib";
 import { SlackApiError } from "#slack";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import type { CiReadiness } from "../github/ci.ts";
 import { applyPullRequestSource, setChannel } from "../pr/store.ts";
 import { handlerDeps } from "../testing/deps.ts";
@@ -20,12 +20,11 @@ const handle = inSession(onPullRequest);
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 
+useTestDb((database) => {
+  db = database;
+});
 beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
   slack = new FakeSlackGateway();
   const row = (
     await applyPullRequestSource(db, {
@@ -37,7 +36,6 @@ beforeEach(async () => {
   ).row;
   await setChannel(db, row.id, "C1", "ts-root");
 });
-afterEach(() => close());
 
 const payload = (over: Partial<PullRequestPayload> = {}): PullRequestPayload => ({
   action: "review_requested",

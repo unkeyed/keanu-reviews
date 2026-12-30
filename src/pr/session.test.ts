@@ -1,5 +1,6 @@
+import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { jobArrivalKey, reconcileArrivalKey } from "#events";
 import { upsertIdentity } from "#identity";
 import { type ArrivalKey, Retry, createLogger } from "#lib";
@@ -7,7 +8,7 @@ import { scheduleReminder } from "#reminders";
 import { SlackApiError, keys } from "#slack";
 import type { Db } from "../db/client.ts";
 import { identities, pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { type PullRequestPayload, pullRequestEvent } from "../testing/events.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
@@ -25,15 +26,15 @@ import {
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
+let client: PGlite;
 
+useTestDb((database, client_) => {
+  db = database;
+  client = client_;
+});
 beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
   slack = new FakeSlackGateway();
 });
-afterEach(() => close());
 
 const payload = (
   action: string,
@@ -912,6 +913,16 @@ describe("PR session", () => {
       snapshot: pullRequestEvent(payload("synchronize", over)).pr,
       cause: { kind: "child" },
     }) as const;
+
+  it("shares one snapshot lookup across ready and channel accessors", async () => {
+    await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
+    await session(deps(), child(), async (s) => {
+      const query = vi.spyOn(client, "query");
+      const [ready, row] = await Promise.all([s.ready(), s.channelPr(), s.channel()]);
+      expect(row.channelId).toBe(ready.channelId);
+      expect(query).toHaveBeenCalledTimes(1);
+    });
+  });
 
   it("builds a missing channel and root when a child event asks for a ready PR", async () => {
     const ready = await session(deps(), child(), (s) => s.ready());

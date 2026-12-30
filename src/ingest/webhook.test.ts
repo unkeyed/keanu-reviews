@@ -1,9 +1,9 @@
 import { createHmac } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "#lib";
 import type { Db } from "../db/client.ts";
 import { jobs } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { createGithubWebhookRoute } from "./webhook.ts";
 
 const SECRET = "whsec_test";
@@ -12,14 +12,13 @@ const sign = (body: string): string =>
   `sha256=${createHmac("sha256", SECRET).update(body, "utf8").digest("hex")}`;
 
 let db: Db;
-let close: () => Promise<void>;
 let app: ReturnType<typeof createGithubWebhookRoute>;
 let nudge: ReturnType<typeof vi.fn<() => void>>;
 
+useTestDb((database) => {
+  db = database;
+});
 beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
   nudge = vi.fn<() => void>();
   app = createGithubWebhookRoute({
     db,
@@ -29,7 +28,6 @@ beforeEach(async () => {
     nudge,
   });
 });
-afterEach(() => close());
 
 const post = (body: string, headers: Record<string, string>) =>
   app.request("/webhooks/github", { method: "POST", body, headers });
