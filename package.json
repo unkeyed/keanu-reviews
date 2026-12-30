@@ -2,6 +2,7 @@
   "name": "keanu-reviews",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@10.34.10",
   "type": "module",
   "description": "One-way GitHub -> Slack PR bot: one channel per PR, axolo.co-style.",
   "license": "MIT",
