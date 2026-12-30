@@ -58,7 +58,6 @@ describe("claim lease", () => {
   it("reclaims expired sending effects and fences stale completion", async () => {
     const key = keys.reviewComment(PR, 55);
     const stale = await claim(db, key, new Date(1_000), 5_000);
-    expect(stale).toBeDefined();
     expect(await claim(db, key, new Date(5_999), 5_000)).toBeUndefined();
     const current = await claim(db, key, new Date(6_000), 5_000);
     if (!stale || !current) throw new Error("expected effect claims");

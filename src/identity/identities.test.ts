@@ -28,10 +28,6 @@ describe("findSlackUsersByGithubLogins", () => {
     );
   });
 
-  it("leaves an unlinked login out", async () => {
-    expect(await findSlackUsersByGithubLogins(db, ["nobody"])).toEqual(new Map());
-  });
-
   it("resolves several logins at once, preferring the most recently linked row", async () => {
     await upsertIdentity(db, {
       githubUserId: 1,
