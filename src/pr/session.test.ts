@@ -1,3 +1,4 @@
+import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jobArrivalKey, reconcileArrivalKey } from "#events";
@@ -25,15 +26,13 @@ import {
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
+let client: PGlite;
 
 beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+  ({ db, client } = await createTestDb());
   slack = new FakeSlackGateway();
 });
-afterEach(() => close());
+afterEach(() => client.close());
 
 const payload = (
   action: string,
@@ -912,6 +911,16 @@ describe("PR session", () => {
       snapshot: pullRequestEvent(payload("synchronize", over)).pr,
       cause: { kind: "child" },
     }) as const;
+
+  it("shares one snapshot lookup across ready and channel accessors", async () => {
+    await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
+    await session(deps(), child(), async (s) => {
+      const query = vi.spyOn(client, "query");
+      const [ready, row] = await Promise.all([s.ready(), s.channelPr(), s.channel()]);
+      expect(row.channelId).toBe(ready.channelId);
+      expect(query).toHaveBeenCalledTimes(1);
+    });
+  });
 
   it("builds a missing channel and root when a child event asks for a ready PR", async () => {
     const ready = await session(deps(), child(), (s) => s.ready());
