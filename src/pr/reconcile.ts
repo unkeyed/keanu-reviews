@@ -65,6 +65,8 @@ const ZERO: ReconciliationSummary = {
   reArchiveUnchecked: 0,
 };
 
+type ReArchiveRow = Pick<PrRow, "repoFullName" | "number" | "githubPrId" | "channelId">;
+
 function channelArchived(row: PrRow): boolean {
   return row.appliedState !== null && isTerminal(row.appliedState);
 }
@@ -212,16 +214,16 @@ async function fetchWaitingOutShortLimits(
  */
 async function pickReArchiveChecks(
   deps: PrDeps,
-  rows: Pick<PrRow, "repoFullName" | "number" | "githubPrId" | "channelId">[],
+  rows: ReArchiveRow[],
   signal: AbortSignal | undefined,
-): Promise<{ picked: Pick<PrRow, "repoFullName" | "number" | "githubPrId" | "channelId">[]; dropped: number }> {
+): Promise<{ picked: ReArchiveRow[]; dropped: number }> {
   if (rows.length <= DIRECT_CHECK_MAX || signal?.aborted) return { picked: rows, dropped: 0 };
   const list = await deps.slack.listOpenChannels({
     maxCalls: Math.floor(rows.length / 2),
     signal,
   });
   const { outcome, calls, err } = list;
-  const isSeenOpen = (row: Pick<PrRow, "repoFullName" | "number" | "githubPrId" | "channelId">) => row.channelId !== null && list.open.has(row.channelId);
+  const isSeenOpen = (row: ReArchiveRow) => row.channelId !== null && list.open.has(row.channelId);
   const seenOpen = rows.filter(isSeenOpen);
   const fields = { closed: rows.length, seenOpen: seenOpen.length, calls };
   if (outcome === "complete") {
@@ -268,7 +270,7 @@ async function reArchiveDriftedChannels(
 /** Returns false if shutdown cut the check short. */
 async function reArchiveIfDrifted(
   deps: PrDeps,
-  row: Pick<PrRow, "repoFullName" | "number" | "githubPrId" | "channelId">,
+  row: ReArchiveRow,
   result: ReconciliationSummary,
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
