@@ -125,6 +125,11 @@ function stripHtmlComments(body: string): string {
   return body.slice(0, end + 3).replace(/<!--[\s\S]*?-->/g, "") + body.slice(end + 3);
 }
 
+// First `src` in an <img> tag. Values may contain `<` or `>`, and only the last `src` before an
+// angle bracket can span it, so that case is its own branch. The lookahead checks once that the
+// tag closes, instead of rescanning the rest of the tag for every `src`.
+const IMG_SRC =
+  /<img\b(?:(?=[^<>]*>)[^<>]*?\bsrc=["']([^"'<>]+)["']|[^<>]*\bsrc=["']([^"'<>]*[<>][^"']*)["'])[^<>]*>/gi;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp|svg)(?:[?#]|$)/i;
 
 export interface EmbeddedImage {
@@ -153,9 +158,9 @@ export function extractEmbeddedImages(body: string, max = 5): EmbeddedImage[] {
   for (const m of body.matchAll(/!\[([^[\]]*)\]\(\s*([^()\s]+)(?:\s+"[^"]*")?\s*\)/g)) {
     add(m[2] ?? "", m[1] ?? "");
   }
-  for (const m of body.matchAll(/<img\b[^<>]*?\bsrc=["']([^"']+)["'][^<>]*>/gi)) {
+  for (const m of body.matchAll(IMG_SRC)) {
     const alt = /\balt=["']([^"']*)["']/i.exec(m[0]);
-    add(m[1] ?? "", alt?.[1] ?? "");
+    add(m[1] ?? m[2] ?? "", alt?.[1] ?? "");
   }
   for (const m of body.matchAll(/https?:\/\/\S+/gi)) {
     const url = (m[0] ?? "").replace(/(?<![)\].,;:!'"])[)\].,;:!'"]+$/, "");

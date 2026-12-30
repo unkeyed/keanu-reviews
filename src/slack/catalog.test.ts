@@ -102,11 +102,32 @@ describe("extractEmbeddedImages", () => {
   });
 });
 
+describe("extractEmbeddedImages on unusual img tags", () => {
+  const x = "https://x/";
+  it.each([
+    ["a value holding >", `<img src="${x}a>b">`, [`${x}a>b`]],
+    ["a value holding <", `<img src="${x}a<b" alt="q">`, [`${x}a<b`]],
+    ["single quotes", `<img alt='q' src='${x}a'>`, [`${x}a`]],
+    ["mixed quotes", `<img src="${x}a'>`, [`${x}a`]],
+    ["several src attributes", `<img src="${x}a" src="${x}b">`, [`${x}a`]],
+    ["an empty src before a real one", `<img src="" src="${x}b">`, [`${x}b`]],
+    ["a later src that spans a bracket", `<img src="${x}a" src="${x}b<c">`, [`${x}b<c`]],
+    ["an earlier src when a later one spans >", `<img src="${x}a" src="${x}b>c">`, [`${x}a`]],
+    ["a data-src attribute", `<img data-src="${x}a">`, [`${x}a`]],
+    ["an unclosed tag", `<img src="${x}a"`, []],
+    ["an unclosed tag before a good one", `<img src="${x}a" <img src="${x}b">`, [`${x}b`]],
+  ])("reads %s", (_name, body, urls) => {
+    expect(extractEmbeddedImages(body).map((image) => image.url)).toEqual(urls);
+  });
+});
+
 describe("GitHub body parsing on hostile input", () => {
   const hostile = (unit: string, tail = "") =>
     unit.repeat(Math.floor((65_536 - tail.length) / unit.length)) + tail;
   const bodies: [string, string][] = [
     ["unclosed img tags", hostile('<img src="')],
+    ["many src attributes in an unclosed img tag", `<img ${'src="a" '.repeat(20_000)}`],
+    ["many src attributes before another tag", `<img ${'src="a" '.repeat(20_000)}<b>`],
     ["unclosed markdown images", hostile("![a](")],
     ["unclosed alt text", hostile("![")],
     ["unclosed links", hostile("<a ")],
