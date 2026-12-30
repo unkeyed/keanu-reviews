@@ -1,3 +1,4 @@
+import type { CheckRef } from "#events";
 import { ttlCache } from "#lib";
 import type { InstallationAuth } from "./auth.ts";
 import {
@@ -5,6 +6,7 @@ import {
   type CiReadiness,
   type PrForShaFetcher,
   classifyCiReadiness,
+  unfinishedRuns,
 } from "./ci.ts";
 import {
   GithubApiError,
@@ -164,7 +166,12 @@ function requestedReviewersFrom(value: unknown): { id: number; login: string }[]
   return reviewers;
 }
 
-export type CiReadinessFetcher = (repoFullName: string, sha: string) => Promise<CiReadiness>;
+export type CiReadinessFetcher = (
+  repoFullName: string,
+  sha: string,
+  /** Told which runs a complete listing found unfinished; not called when the list was cut short. */
+  onUnfinished?: (runs: CheckRef[]) => void,
+) => Promise<CiReadiness>;
 
 interface CheckRunList {
   total_count?: unknown;
@@ -196,7 +203,7 @@ export function createCiReadinessFetcher(
   installationId: string,
   options: GithubRequestOptions = {},
 ): CiReadinessFetcher {
-  return async (repoFullName: string, sha: string): Promise<CiReadiness> => {
+  return async (repoFullName, sha, onUnfinished) => {
     const checkRuns = `/repos/${encodedRepoPath(repoFullName)}/commits/${encodeURIComponent(sha)}/check-runs`;
     const runs = await listCheckRuns(async (page) => {
       const path = `${checkRuns}?per_page=100&page=${page}`;
@@ -207,6 +214,7 @@ export function createCiReadinessFetcher(
         items: body.check_runs.map((entry) => {
           const run = typeof entry === "object" && entry !== null ? entry : {};
           const record = run as {
+            id?: unknown;
             name?: unknown;
             status?: unknown;
             conclusion?: unknown;
@@ -214,6 +222,7 @@ export function createCiReadinessFetcher(
             completed_at?: unknown;
           };
           return {
+            id: Number.isInteger(record.id) ? (record.id as number) : undefined,
             name: stringField(record.name),
             status: stringField(record.status) ?? "",
             conclusion: stringField(record.conclusion),
@@ -224,6 +233,7 @@ export function createCiReadinessFetcher(
       };
     });
     if (runs.truncated) return "pending";
+    onUnfinished?.(unfinishedRuns(runs.items));
     return classifyCiReadiness(runs.items);
   };
 }

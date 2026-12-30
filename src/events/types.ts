@@ -87,11 +87,19 @@ export interface IssueCommentEvent {
   comment: IssueComment;
 }
 
+export interface CheckRef {
+  id: number;
+  name?: string;
+}
+
 export interface CheckRunEvent {
   kind: "check_run";
   repo: string;
   headSha: string;
   prNumbers: readonly number[];
+  /** The run that completed. Absent on a re-check, which this app queues for itself. */
+  run?: CheckRef;
+  recheck: boolean;
 }
 
 export interface IgnoredEvent {

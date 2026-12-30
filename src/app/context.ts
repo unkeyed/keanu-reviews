@@ -33,6 +33,7 @@ import {
   registerSecrets,
   systemClock,
 } from "#lib";
+import { createCheckJobs } from "#queue";
 import {
   SLACK_POST_USER_SCOPE,
   createSlackGateway,
@@ -93,6 +94,7 @@ export function createContext(config: Config): AppContext {
     fetchPullRequest: createPullRequestFetcher(auth, installationId),
     fetchApprovalCount: createReviewApprovalFetcher(auth, installationId),
     fetchPrForSha: createPrForShaFetcher(auth, installationId),
+    checkJobs: createCheckJobs(db),
     reminderHours: config.REMINDER_HOURS,
     reminderWindow: {
       startHour: config.REMINDER_WINDOW_START_HOUR,

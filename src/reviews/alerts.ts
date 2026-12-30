@@ -1,5 +1,6 @@
 import type { Db, ReminderRow } from "#db";
 import {
+  type CheckRef,
   type GithubActor,
   type PullRequestEvent,
   type ReviewEvent,
@@ -29,7 +30,7 @@ export type AlertTrigger =
       draft: boolean;
       stamp: SourceStamp;
     }
-  | { kind: "check_run" };
+  | { kind: "check_run"; onUnfinished?: (runs: CheckRef[]) => void };
 
 interface AlertPolicy {
   revive: boolean;
@@ -130,7 +131,8 @@ export async function releaseAlerts(
   if (named && listed.length === 0) return;
 
   const headSha = named ? trigger.headSha : pr.headSha;
-  if (!(await ciAllowsAlert(deps, pr, headSha, policy.absentMeansReady, attempt))) {
+  const onUnfinished = named ? undefined : trigger.onUnfinished;
+  if (!(await ciAllowsAlert(deps, pr, headSha, policy.absentMeansReady, attempt, onUnfinished))) {
     if (policy.recordWhenHeld) {
       for (const one of listed) await recordRequest(deps, pr.id, one, stamp);
     }
@@ -183,9 +185,10 @@ async function ciAllowsAlert(
   headSha: string | null,
   absentMeansReady: boolean,
   attempt: number,
+  onUnfinished?: (runs: CheckRef[]) => void,
 ): Promise<boolean> {
   if (!headSha) return false;
-  const readiness = await deps.fetchCiReadiness(pr.repoFullName, headSha);
+  const readiness = await deps.fetchCiReadiness(pr.repoFullName, headSha, onUnfinished);
   if (readiness === "passing") return true;
   if (readiness !== "absent") {
     deps.logger.info("review alert held: CI is not passing", { prId: pr.id, readiness, headSha });

@@ -163,10 +163,16 @@ const issueCommentEvent = z
     }),
   );
 
+/** GitHub never sends this action: it marks a check_run job the app queued for itself. */
+export const RECHECK_ACTION = "recheck";
+
 const checkRunEvent = z
   .object({
+    action: z.string().nullish(),
     repository,
     check_run: z.object({
+      id: z.number().nullish(),
+      name: z.string().nullish(),
       head_sha: z.string(),
       pull_requests: z.array(z.object({ number: z.number() })).nullish(),
     }),
@@ -177,6 +183,8 @@ const checkRunEvent = z
       repo: p.repository.full_name,
       headSha: p.check_run.head_sha,
       prNumbers: p.check_run.pull_requests?.map((pr) => pr.number) ?? [],
+      run: p.check_run.id ? { id: p.check_run.id, name: p.check_run.name ?? undefined } : undefined,
+      recheck: p.action === RECHECK_ACTION,
     }),
   );
 

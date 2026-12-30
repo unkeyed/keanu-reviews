@@ -1,6 +1,9 @@
+import type { CheckRef } from "#events";
+
 export type CiReadiness = "passing" | "failing" | "pending" | "absent";
 
 export interface CiCheckRun {
+  id?: number;
   name?: string | null;
   status: string;
   conclusion: string | null;
@@ -34,12 +37,21 @@ function latestRuns(runs: CiCheckRun[]): CiCheckRun[] {
   return [...byName.values(), ...unnamed];
 }
 
+const isUnfinished = (run: CiCheckRun) => run.status !== "completed" || run.conclusion === null;
+
+/** The runs a commit still waits for: only the latest run of each check counts. */
+export function unfinishedRuns(runs: CiCheckRun[]): CheckRef[] {
+  return latestRuns(runs).flatMap((run) =>
+    isUnfinished(run) && run.id !== undefined
+      ? [{ id: run.id, name: run.name?.trim() || undefined }]
+      : [],
+  );
+}
+
 export function classifyCiReadiness(runs: CiCheckRun[]): CiReadiness {
   const latest = latestRuns(runs);
   if (latest.length === 0) return "absent";
-  if (latest.some((run) => run.status !== "completed" || run.conclusion === null)) {
-    return "pending";
-  }
+  if (latest.some(isUnfinished)) return "pending";
   if (latest.some((run) => run.conclusion !== null && HARD_FAIL.has(run.conclusion))) {
     return "failing";
   }
