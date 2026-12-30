@@ -483,6 +483,10 @@ against your database once per deploy, and expose `PUBLIC_URL` over HTTPS so Git
 and Slack can reach the webhook and OAuth/command endpoints. Point liveness probes
 at `/health` and readiness probes at `/ready`.
 
+Give the process at least 10 seconds between `SIGTERM` and `SIGKILL` (Docker's
+default). It lets running jobs finish for 5 seconds, then hands the rest to the
+next process and exits within 9.
+
 ## License
 
 [MIT](LICENSE)

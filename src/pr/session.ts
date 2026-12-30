@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type PrSnapshot, isTerminal } from "#events";
-import { Retry, errMessage, leaseWaitMs } from "#lib";
+import { Retry, errMessage, leaseWaitMs, onHandBack, outside } from "#lib";
 import {
   type DeliverOptions,
   type Delivered,
@@ -185,7 +185,8 @@ function prSession(
 }
 
 function inLane<T>(githubPrId: number, run: () => Promise<T>): Promise<T> {
-  const result = (lanes.get(githubPrId) ?? Promise.resolve()).then(run);
+  const ahead = lanes.get(githubPrId) ?? Promise.resolve();
+  const result = outside(() => ahead).then(run);
   const tail = result.then(
     () => undefined,
     () => undefined,
@@ -231,6 +232,12 @@ async function leased<T>(
     );
   }, RENEW_EVERY_MS);
   renewal.unref();
+  const released = onHandBack(async (unanswered) => {
+    if (unanswered.has("state")) return false;
+    clearInterval(renewal);
+    await releasePullRequestLifecycle(db, claim);
+    return true;
+  });
   try {
     return await run();
   } finally {
@@ -238,6 +245,7 @@ async function leased<T>(
     if (!(await releasePullRequestLifecycle(db, claim))) {
       logger.error("PR lifecycle lease was lost before release", { githubPrId });
     }
+    released();
   }
 }
 

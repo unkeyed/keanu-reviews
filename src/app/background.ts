@@ -1,5 +1,5 @@
 import type { Db } from "#db";
-import { type Logger, errMessage, every } from "#lib";
+import { type Handoff, type Logger, createHandoff, errMessage, every } from "#lib";
 import {
   PULL_REQUEST_LIFECYCLE_LEASE_MS,
   createClosedPullRequestReconciliation,
@@ -31,23 +31,30 @@ export async function pruneHistory(db: Db, logger: Logger, now = new Date()): Pr
   logger.info("pruned job history", { ...pruned, lifecycleClaims });
 }
 
-export function startBackground(ctx: AppContext): { nudge: () => void; stop: () => Promise<void> } {
+export interface Background {
+  nudge: () => void;
+  stop: () => Promise<void>;
+  handBack: Handoff["handBack"];
+}
+
+export function startBackground(ctx: AppContext): Background {
   const { db, deps, logger } = ctx;
+  const handoff = createHandoff();
   const worker = startWorker(
-    createWorker(db, logger, createDispatcher(deps)),
+    createWorker(db, logger, createDispatcher(deps), handoff),
     logger,
     ctx.config.WORKER_CONCURRENCY,
   );
   const reminders = every({
     delayMs: () => ctx.config.REMINDER_SCAN_INTERVAL_MS,
-    run: () => scanDue(deps),
+    run: () => handoff.run(() => scanDue(deps)),
     logger,
     failure: "reminder scan failed",
   });
 
   const reconcile = createClosedPullRequestReconciliation(deps, deps.fetchSnapshot);
   const isolated = (task: string, run: () => Promise<unknown>) =>
-    run().catch((err) => {
+    handoff.run(run).catch((err) => {
       logger.error("daily task failed", { task, err: errMessage(err) });
     });
   const daily = every({
@@ -70,5 +77,6 @@ export function startBackground(ctx: AppContext): { nudge: () => void; stop: () 
     stop: async () => {
       await Promise.all([worker.stop(), reminders.stop(), daily.stop()]);
     },
+    handBack: handoff.handBack,
   };
 }

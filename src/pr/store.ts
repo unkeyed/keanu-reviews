@@ -111,7 +111,7 @@ export const PULL_REQUEST_LIFECYCLE_LEASE_MS = 5 * 60_000;
 
 /**
  * An orphaned lease blocks its PR until it expires, so outlast a database
- * restart. This has to fit in the 20 s a shutdown allows.
+ * restart. A shutdown does not wait this long: it gives up at its own deadline.
  */
 const LEASE_RETRY_WINDOW_MS = 15_000;
 

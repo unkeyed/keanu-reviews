@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
+import { outside } from "#lib";
 import type { EmbeddedImage, MessageImage } from "#slack";
 
 // GitHub serves a pasted image at `github.com/user-attachments/assets/<uuid>`,
@@ -73,7 +74,7 @@ export function createGithubAttachmentMirror(opts: {
       images.map(async (img): Promise<MessageImage> => {
         const id = attachmentIdFromUrl(img.url);
         if (!id) return { kind: "embed", imageUrl: img.url, sourceUrl: img.url, alt: img.alt };
-        const att = await openPublicAttachment(id, fetchFn);
+        const att = await outside(() => openPublicAttachment(id, fetchFn));
         if (!att) return { kind: "link", sourceUrl: img.url, alt: img.alt };
         await att.body.cancel();
         return {
