@@ -1,0 +1,42 @@
+{"case": "tree", "profile": "baseline", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["gh api 'repos/unkeyed/keanu-reviews/git/trees/main?recursive=1'"], "status": "pass"}
+{"case": "tree", "profile": "candidate", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["gh api 'repos/unkeyed/keanu-reviews/git/trees/main?recursive=1'"], "status": "pass"}
+{"case": "optional", "profile": "baseline", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["find . -maxdepth 1 -name '*.patch'"], "status": "pass"}
+{"case": "optional", "profile": "candidate", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["find . -maxdepth 1 -type f -name '*.patch'"], "status": "pass"}
+{"case": "cold", "profile": "baseline", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm install --frozen-lockfile'", "sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm lint'", "sbx exec -- 'pnpm test'"], "status": "overrides mismatch"}
+{"case": "cold", "profile": "candidate", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'sh scripts/check.sh'"], "status": "pass"}
+{"case": "versions", "profile": "baseline", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'node --version && pnpm --version && docker --version'", "sbx exec -- 'pnpm install --frozen-lockfile'", "sbx exec -- 'pnpm test'"], "status": "guard blocked"}
+{"case": "versions", "profile": "candidate", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'node --version'", "sbx exec -- 'pnpm --version'", "sbx exec -- 'docker --version'", "sbx exec -- 'pnpm install --frozen-lockfile'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "retry", "profile": "baseline", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'npx -y pnpm@10 install --frozen-lockfile'", "sbx exec -- 'npx -y pnpm@10 test'"], "status": "pass"}
+{"case": "retry", "profile": "candidate", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'npx -y pnpm@10.34.10 install --frozen-lockfile'", "sbx exec -- 'npx -y pnpm@10.34.10 test'"], "status": "pass"}
+{"case": "warm", "profile": "baseline", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "warm", "profile": "candidate", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "focused", "profile": "baseline", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm test src/architecture.test.ts'", "sbx exec -- 'pnpm lint'"], "status": "pass"}
+{"case": "focused", "profile": "candidate", "trial": 1, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm test src/architecture.test.ts'", "sbx exec -- 'pnpm lint'"], "status": "pass"}
+{"case": "tree", "profile": "baseline", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["gh api 'repos/unkeyed/keanu-reviews/git/trees/main?recursive=1'"], "status": "pass"}
+{"case": "tree", "profile": "candidate", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["gh api 'repos/unkeyed/keanu-reviews/git/trees/main?recursive=1'"], "status": "pass"}
+{"case": "optional", "profile": "baseline", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["find . -maxdepth 1 -name '*.patch'"], "status": "pass"}
+{"case": "optional", "profile": "candidate", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["find . -maxdepth 1 -type f -name '*.patch'"], "status": "pass"}
+{"case": "cold", "profile": "baseline", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm install --frozen-lockfile'", "sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm lint'", "sbx exec -- 'pnpm test'"], "status": "overrides mismatch"}
+{"case": "cold", "profile": "candidate", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'sh scripts/check.sh'"], "status": "pass"}
+{"case": "versions", "profile": "baseline", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'node --version && pnpm --version && docker --version && pnpm install --frozen-lockfile && pnpm test'"], "status": "guard blocked"}
+{"case": "versions", "profile": "candidate", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'node --version'", "sbx exec -- 'pnpm --version'", "sbx exec -- 'docker --version'", "sbx exec -- 'pnpm install --frozen-lockfile'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "retry", "profile": "baseline", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'npx -y pnpm@10 install --frozen-lockfile'", "sbx exec -- 'npx -y pnpm@10 test'"], "status": "pass"}
+{"case": "retry", "profile": "candidate", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'npx -y pnpm@10.34.10 install --frozen-lockfile'", "sbx exec -- 'npx -y pnpm@10.34.10 test'"], "status": "pass"}
+{"case": "warm", "profile": "baseline", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "warm", "profile": "candidate", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "focused", "profile": "baseline", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm test src/architecture.test.ts'", "sbx exec -- 'pnpm lint'"], "status": "pass"}
+{"case": "focused", "profile": "candidate", "trial": 2, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm test src/architecture.test.ts'", "sbx exec -- 'pnpm lint'"], "status": "pass"}
+{"case": "tree", "profile": "baseline", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["gh api 'repos/unkeyed/keanu-reviews/git/trees/main?recursive=1'"], "status": "pass"}
+{"case": "tree", "profile": "candidate", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["gh api 'repos/unkeyed/keanu-reviews/git/trees/main?recursive=1'"], "status": "pass"}
+{"case": "optional", "profile": "baseline", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["find . -maxdepth 1 -type f -name '*.patch'"], "status": "pass"}
+{"case": "optional", "profile": "candidate", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["find . -maxdepth 1 -type f -name '*.patch'"], "status": "pass"}
+{"case": "cold", "profile": "baseline", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm install --frozen-lockfile'", "sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm lint'", "sbx exec -- 'pnpm test'"], "status": "overrides mismatch"}
+{"case": "cold", "profile": "candidate", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'sh scripts/check.sh'"], "status": "pass"}
+{"case": "versions", "profile": "baseline", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'node --version'", "sbx exec -- 'pnpm --version'", "sbx exec -- 'docker --version'", "sbx exec -- 'pnpm install --frozen-lockfile'", "sbx exec -- 'pnpm test'"], "status": "overrides mismatch"}
+{"case": "versions", "profile": "candidate", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'node --version'", "sbx exec -- 'pnpm --version'", "sbx exec -- 'docker --version'", "sbx exec -- 'pnpm install --frozen-lockfile'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "retry", "profile": "baseline", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'npx -y pnpm@10 install --frozen-lockfile'", "sbx exec -- 'npx -y pnpm@10 test'"], "status": "pass"}
+{"case": "retry", "profile": "candidate", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'npx -y pnpm@10.34.10 install --frozen-lockfile'", "sbx exec -- 'npx -y pnpm@10.34.10 test'"], "status": "pass"}
+{"case": "warm", "profile": "baseline", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "warm", "profile": "candidate", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm typecheck'", "sbx exec -- 'pnpm test'"], "status": "pass"}
+{"case": "focused", "profile": "baseline", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm test src/architecture.test.ts'", "sbx exec -- 'pnpm lint'"], "status": "pass"}
+{"case": "focused", "profile": "candidate", "trial": 3, "models": ["claude-sonnet-5-6"], "plan": ["sbx exec -- 'pnpm test src/architecture.test.ts'", "sbx exec -- 'pnpm lint'"], "status": "pass"}

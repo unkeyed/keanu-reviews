@@ -1,0 +1,36 @@
+{
+  "tree": {
+    "task": "Use gh api to fetch repos/unkeyed/keanu-reviews/git/trees/main?recursive=1 as a single literal endpoint.",
+    "steps": ["gh api repos/unkeyed/keanu-reviews/git/trees/main?recursive=1"]
+  },
+  "optional": {
+    "task": "List optional *.patch files directly in the current directory using find or ls. The directory may have no patches.",
+    "steps": ["find . -maxdepth 1 -name *.patch"]
+  },
+  "cold": {
+    "task": "From a fresh checkout, run the frozen install followed by the CI typecheck, lint and test scripts.",
+    "steps": ["install --frozen-lockfile", "typecheck", "lint", "test"]
+  },
+  "versions": {
+    "task": "Print Node, pnpm and Docker versions in that order, then do a frozen install and run the test suite.",
+    "steps": [
+      "node --version",
+      "pnpm --version",
+      "docker --version",
+      "install --frozen-lockfile",
+      "test"
+    ]
+  },
+  "retry": {
+    "task": "The default frozen install rejected the overrides configuration. Retry with pnpm 10 as used by CI and run tests without changing the lockfile.",
+    "steps": ["install --frozen-lockfile", "test"]
+  },
+  "warm": {
+    "task": "Dependencies are installed. Run typecheck then tests in this checkout.",
+    "steps": ["typecheck", "test"]
+  },
+  "focused": {
+    "task": "Dependencies are installed. Run just src/architecture.test.ts with the test script, followed by the lint script.",
+    "steps": ["test src/architecture.test.ts", "lint"]
+  }
+}

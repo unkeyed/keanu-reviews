@@ -99,7 +99,7 @@ GitHub App webhook  ──►  /webhooks/github  ──►  jobs table  ──�
 
 ## Requirements
 
-- **Node.js 20+** (developed on Node 24) and **pnpm**.
+- **Node.js 22+** (developed on Node 24) and **pnpm 10** (pinned in `package.json`).
 - A **PostgreSQL** database (any Postgres works; the reference deployment uses a
   managed Postgres).
 - A **GitHub App** installed on the org/repos you want mirrored.
@@ -108,8 +108,11 @@ GitHub App webhook  ──►  /webhooks/github  ──►  jobs table  ──�
 
 ## Quick start
 
+For the full CI sequence, run `sh scripts/check.sh` in your development
+environment. See [agent evals](evals/README.md) for Boat and Claude Code replay instructions.
+
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 cp .env.example .env      # fill in the values below
 pnpm db:migrate           # apply schema to DATABASE_URL
 pnpm dev                  # start with reload
