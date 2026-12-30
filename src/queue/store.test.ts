@@ -69,6 +69,8 @@ describe("enqueueDeliveryJob", () => {
     });
 
     expect(result).toEqual({ isNew: true });
+    expect(await db.select().from(processedDeliveries)).toMatchObject([{ deliveryId: "d-new" }]);
+    expect(await db.select().from(jobs)).toHaveLength(1);
     const job = claimed(await row("d-new"));
     expect(job).toMatchObject({
       id: "d-new",

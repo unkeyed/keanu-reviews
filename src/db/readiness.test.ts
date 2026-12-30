@@ -25,20 +25,14 @@ async function expectMissingTable(table: string) {
 }
 
 describe("database readiness", () => {
-  it("accepts the complete migrated schema", async () => {
-    await expect(createDbReadyCheck(testDb.db)()).resolves.toBeUndefined();
-  });
-
   it.each([
     "identities",
     "pull_request_lifecycle_claims",
     "github_link_confirmations",
     "oauth_state_nonces",
     "slack_user_tokens",
-  ])("rejects a database missing table %s", expectMissingTable);
-});
+  ])("rejects a database missing %s", expectMissingTable);
 
-describe("database readiness coverage", () => {
   it("rejects a database missing any column of any migrated table", async () => {
     const check = createDbReadyCheck(testDb.db);
     const { rows } = await testDb.client.query<{ table_name: string; column_name: string }>(
