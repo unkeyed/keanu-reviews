@@ -1057,6 +1057,37 @@ describe("Slack Web API adapter", () => {
     expect(sleep).not.toHaveBeenCalled();
     expect(web.chat).toHaveBeenCalledOnce();
   });
+
+  it("spaces posts to every channel for a minute after a rate limit, and only then", async () => {
+    const web = fakeWebApi();
+    let clock = 1_000_000;
+    const sleep = async (ms: number) => {
+      clock += ms;
+    };
+    const slack = createSlackGateway("unused", { web, sleep, now: () => clock });
+    const sentAt: number[] = [];
+    const send = async () => {
+      sentAt.push(clock);
+      return { ts: "171234.5678" };
+    };
+    const postToFour = async (group: string) => {
+      sentAt.length = 0;
+      const start = clock;
+      for (const n of [1, 2, 3, 4]) {
+        await postMessage(slack, { channel: `${group}${n}`, text: "hello" });
+      }
+      return sentAt.map((at) => at - start);
+    };
+    web.chat.mockImplementation(send);
+    expect(await postToFour("A")).toEqual([0, 0, 0, 0]);
+
+    web.chat.mockRejectedValueOnce({ code: ErrorCode.RateLimitedError, retryAfter: 30 });
+    await expect(postMessage(slack, { channel: "B", text: "hello" })).rejects.toBeInstanceOf(Retry);
+    expect(await postToFour("C")).toEqual([0, 250, 500, 750]);
+
+    clock += 60_000;
+    expect(await postToFour("D")).toEqual([0, 0, 0, 0]);
+  });
 });
 
 describe("Slack user lookup", () => {

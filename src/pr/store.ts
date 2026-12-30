@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  type SQL,
   and,
   asc,
   desc,
@@ -231,6 +232,20 @@ export async function setChannel(
     })
     .where(eq(pullRequests.id, id));
 }
+
+/** SQL condition: this PR has a channel. Uses the unique index, so the repo must be spelled as stored. */
+export const hasChannel = (repoFullName: SQL, number: SQL): SQL => sql`exists (
+  select 1 from ${pullRequests} as pr
+  where pr.repo_full_name = ${repoFullName} and pr.number = ${number} and pr.channel_id is not null
+)`;
+
+/** The same for a job lane (`jobPrKeys`), whose repo is lowercased, so it joins on the number alone. */
+export const laneHasChannel = (lane: SQL): SQL => sql`exists (
+  select 1 from ${pullRequests} as pr
+  where pr.number = split_part(${lane}, '#', 2)::int
+    and starts_with(${lane}, lower(pr.repo_full_name) || '#')
+    and pr.channel_id is not null
+)`;
 
 export async function claimMergeComment(db: Db, id: PrId, now: Date): Promise<boolean> {
   const rows = await db

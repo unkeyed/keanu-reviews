@@ -20,17 +20,25 @@ const RENEW_EVERY_MS = LEASE_MS / 3;
 
 export const HANDLER_TIMEOUT_MS = MESSAGE_LEASE_MS - RENEW_EVERY_MS;
 
+/**
+ * How many of this process's slots may hold jobs that can create a channel. Creates are
+ * paced 3 s apart (`#slack`), so more slots would only queue there and starve other PRs.
+ * Per process, like that pacer. At this concurrency or below it never applies.
+ */
+export const MAX_NEEDS_CHANNEL = 4;
+
 const IDLE_MIN_MS = 1_000;
 const IDLE_MAX_MS = 5_000;
 
 export type Dispatch = (job: JobRow, signal: AbortSignal) => Promise<void>;
 
 export interface Claimed {
+  needsChannel: boolean;
   settled: Promise<void>;
 }
 
 export interface Worker {
-  claim(draining?: AbortSignal): Promise<Claimed | undefined>;
+  claim(draining?: AbortSignal, skipNeedsChannel?: boolean): Promise<Claimed | undefined>;
 }
 
 type Outcome =
@@ -141,10 +149,13 @@ export function createWorker(db: Db, logger: Logger, dispatch: Dispatch): Worker
     else await failJob(db, claim);
   };
 
-  const claim = async (draining = NEVER): Promise<Claimed | undefined> => {
-    const job = await claimNextJob(db);
+  const claim = async (
+    draining = NEVER,
+    skipNeedsChannel = false,
+  ): Promise<Claimed | undefined> => {
+    const job = await claimNextJob(db, skipNeedsChannel);
     if (!job) return undefined;
-    return { settled: settle(job, draining) };
+    return { needsChannel: job.needsChannel, settled: settle(job, draining) };
   };
 
   return { claim };
@@ -153,6 +164,7 @@ export function createWorker(db: Db, logger: Logger, dispatch: Dispatch): Worker
 export function startWorker(worker: Worker, logger: Logger, concurrency = 1): Loop {
   const draining = new AbortController();
   const inFlight = new Set<Promise<void>>();
+  let needingChannel = 0;
   let idleMs = IDLE_MIN_MS;
   const loop = every({
     delayMs: () => idleMs,
@@ -163,14 +175,16 @@ export function startWorker(worker: Worker, logger: Logger, concurrency = 1): Lo
           await Promise.race(inFlight);
           continue;
         }
-        const claimed = await worker.claim(draining.signal);
+        const claimed = await worker.claim(draining.signal, needingChannel >= MAX_NEEDS_CHANNEL);
         if (!claimed) break;
         worked = true;
+        if (claimed.needsChannel) needingChannel++;
         // A settled job can free the next job in its PR lane, so poll now rather than after the idle backoff.
         const settled: Promise<void> = claimed.settled
           .catch((err) => logger.error("worker drain failed", { err: errMessage(err) }))
           .finally(() => {
             inFlight.delete(settled);
+            if (claimed.needsChannel) needingChannel--;
             loop.wake();
           });
         inFlight.add(settled);
