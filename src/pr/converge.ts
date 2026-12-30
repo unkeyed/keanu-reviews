@@ -52,13 +52,15 @@ export async function converge(
   cause: ConvergeCause,
 ): Promise<ConvergeOutcome> {
   const { db, logger } = deps;
-  const existing = await findByGithubPrId(db, snapshot.githubPrId);
+  const claim = causeClaim(cause, snapshot);
+  const existing =
+    claim.kind === "asserted" ? undefined : await findByGithubPrId(db, snapshot.githubPrId);
   const arrivalKey = cause.kind === "child" ? undefined : cause.arrivalKey;
   const source = await applyPullRequestSource(db, {
     repoFullName: snapshot.repo,
     number: snapshot.number,
     githubPrId: snapshot.githubPrId,
-    currentState: nextState(existing?.currentState, causeClaim(cause, snapshot)),
+    currentState: nextState(existing?.currentState, claim),
     headSha: snapshot.headSha,
     sourceUpdatedAt: new Date(snapshot.updatedAt),
     sourceArrivalKey: arrivalKey,
@@ -73,7 +75,7 @@ export async function converge(
     });
     return { accepted: false, skippedShipped: false, skippedMergeComment: false };
   }
-  const steps = planChannel(source.row, snapshot, cause, features(deps));
+  const steps = planChannel(source.row, snapshot, cause, features(deps), claim);
   return execute(deps, source.row, snapshot, cause, steps);
 }
 
