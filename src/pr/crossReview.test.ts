@@ -32,23 +32,25 @@ Opus 5.5
 ## Checklist
 - [ ] CI is green
 `;
+    expect([...authoringFamilies(body)]).toEqual(["claude"]);
     expect(flagFor(body)).toBe("--codex");
     expect(flagFor(body.replace("Opus 5.5", "Codex"))).toBe("--opus");
   });
 
   it.each([
-    ["Claude Code", "--codex"],
-    ["claude opus 4.5", "--codex"],
-    ["Anthropic Sonnet", "--codex"],
-    ["Codex", "--opus"],
-    ["GPT-5 via ChatGPT", "--opus"],
-    ["OpenAI codex cli", "--opus"],
-    ["Grok", "--codex"],
-    ["xAI grok-code", "--codex"],
-    ["none", "--codex"],
-    ["Cursor agent", "--codex"],
-    ["Amp", "--codex"],
-  ])("a PR written with %s is reviewed with %s", (declared, flag) => {
+    ["Claude Code", "--codex", "claude"],
+    ["claude opus 4.5", "--codex", "claude"],
+    ["Anthropic Sonnet", "--codex", "claude"],
+    ["Codex", "--opus", "codex"],
+    ["GPT-5 via ChatGPT", "--opus", "codex"],
+    ["OpenAI codex cli", "--opus", "codex"],
+    ["Grok", "--codex", "grok"],
+    ["xAI grok-code", "--codex", "grok"],
+    ["none", "--codex", ""],
+    ["Cursor agent", "--codex", ""],
+    ["Amp", "--codex", ""],
+  ])("a PR written with %s is reviewed with %s", (declared, flag, family) => {
+    expect([...authoringFamilies(template(declared))]).toEqual(family ? [family] : []);
     expect(flagFor(template(declared))).toBe(flag);
   });
 

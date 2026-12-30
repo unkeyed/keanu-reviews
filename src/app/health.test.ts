@@ -14,11 +14,13 @@ describe("health route", () => {
   });
 
   it("returns ready after the dependency check succeeds", async () => {
-    const health = createHealthRoutes(async () => {}, createLogger("error"));
+    const warn = vi.fn();
+    const health = createHealthRoutes(async () => {}, { ...createLogger("error"), warn });
     const res = await health.request("/ready");
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: "ready", service: "keanu-reviews" });
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("returns 503 without leaking details when the dependency check fails, and logs why", async () => {
@@ -39,12 +41,5 @@ describe("health route", () => {
     expect(warn).toHaveBeenCalledWith("readiness check failed", {
       err: 'column "merge_comment_posted_at" does not exist',
     });
-  });
-
-  it("logs nothing when the dependency check passes", async () => {
-    const warn = vi.fn();
-    const health = createHealthRoutes(async () => {}, { ...createLogger("error"), warn });
-    expect((await health.request("/ready")).status).toBe(200);
-    expect(warn).not.toHaveBeenCalled();
   });
 });

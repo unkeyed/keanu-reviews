@@ -25,6 +25,7 @@ beforeEach(async () => {
   slack = new FakeSlackGateway();
   const ctx = testContext(db, slack);
   worker = createWorker(db, ctx.logger, createDispatcher(ctx.deps));
+  delivery = 0;
   nudges = 0;
   route = createHttpApp(ctx, () => {
     nudges += 1;

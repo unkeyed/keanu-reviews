@@ -17,8 +17,6 @@ const TRANSIENT_CODES: ReadonlySet<string> = new Set([
 export class SlackApiError extends Error {
   readonly method: string;
   readonly code: string;
-  readonly neededScope?: string;
-  readonly providedScopes?: string;
   readonly retryAfterMs?: number;
   readonly data?: unknown;
 
@@ -27,8 +25,6 @@ export class SlackApiError extends Error {
     code: string,
     opts: {
       message?: string;
-      neededScope?: string;
-      providedScopes?: string;
       retryAfterMs?: number;
       data?: unknown;
       cause?: unknown;
@@ -38,8 +34,6 @@ export class SlackApiError extends Error {
     this.name = "SlackApiError";
     this.method = method;
     this.code = code;
-    this.neededScope = opts.neededScope;
-    this.providedScopes = opts.providedScopes;
     this.retryAfterMs = opts.retryAfterMs;
     this.data = opts.data;
   }

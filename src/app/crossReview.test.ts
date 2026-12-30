@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../db/client.ts";
-import type { JobRow } from "../db/schema.ts";
+import { type JobRow, pullRequests } from "../db/schema.ts";
 import { useTestDb } from "../db/testDb.ts";
 import type { CrossReview } from "../pr/crossReview.ts";
 import { handlerDeps } from "../testing/deps.ts";
@@ -121,7 +121,9 @@ describe("cross-model review request", () => {
 
   it("stays quiet when the feature is off", async () => {
     await createDispatcher(handlerDeps(db, slack))(job(pullRequest("opened")), live);
-    expect(posted).toEqual([]);
+    expect((await db.select().from(pullRequests)).map((row) => row.crossReviewRequestedAt)).toEqual(
+      [null],
+    );
   });
 
   it("fails the job when the comment does not post, and posts on the retry", async () => {

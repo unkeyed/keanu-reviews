@@ -15,6 +15,7 @@ import {
   reviewCommentEvent,
 } from "../testing/events.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
+import { linkFlo } from "../testing/identity.ts";
 import { convergePullRequest } from "../testing/pr.ts";
 import { onReviewComment } from "./comments.ts";
 
@@ -81,6 +82,7 @@ describe("onReviewComment (U6)", () => {
     await onReviewComment(deps(), reviewCommentEvent(payload()));
     const msg = slack.messages.at(-1);
     const text = JSON.stringify(msg?.blocks);
+    expect(msg?.threadTs).toBeUndefined();
     expect(text).toContain("https://github.com/unkey/api/pull/1423#discussion_r55|Open");
     expect(text).not.toContain("/blob/");
     expect(text).toContain("`src/handlers/auth.ts:42`");
@@ -88,12 +90,7 @@ describe("onReviewComment (U6)", () => {
 
   it("authors the comment as the commenter's linked Slack user (name + avatar)", async () => {
     await seedChannel();
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     slack.profiles.set("U7", { name: "Flo Rider", iconUrl: "https://slack/avatar.png" });
     await onReviewComment(deps(), reviewCommentEvent(payload()));
     const msg = slack.messages.at(-1);
@@ -106,12 +103,7 @@ describe("onReviewComment (U6)", () => {
 
   it("posts the comment AS the linked user via their token, auto-inviting them", async () => {
     await seedChannel();
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     slack.profiles.set("U7", { name: "Flo Rider", iconUrl: "https://slack/avatar.png" });
     const authorPoster = {
       getUserToken: async (id: string) => (id === "U7" ? "xoxp-flo" : undefined),
@@ -130,12 +122,7 @@ describe("onReviewComment (U6)", () => {
 
   it("drops a dead user token and falls back to bot impersonation (no double post)", async () => {
     await seedChannel();
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     slack.profiles.set("U7", { name: "Flo Rider", iconUrl: "https://slack/avatar.png" });
     slack.invalidTokens.add("xoxp-dead");
     const dropped: string[] = [];
@@ -163,12 +150,7 @@ describe("onReviewComment (U6)", () => {
     };
     const linkedWithToken = async (dropped: string[]) => {
       await seedChannel();
-      await upsertIdentity(db, {
-        githubUserId: 7,
-        githubLogin: "flo",
-        slackUserId: "U7",
-        source: "self-link",
-      });
+      await linkFlo(db);
       slack.profiles.set("U7", { name: "Flo Rider", iconUrl: "https://slack/avatar.png" });
       return {
         ...deps(),
@@ -306,12 +288,7 @@ describe("onReviewComment (U6)", () => {
 
   it("edits a user-authored comment with that user's token", async () => {
     await seedChannel();
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     slack.profiles.set("U7", { name: "Flo Rider" });
     const authorPoster = {
       getUserToken: async () => "xoxp-flo",
@@ -330,12 +307,7 @@ describe("onReviewComment (U6)", () => {
     const postAsBotThenLink = async () => {
       await seedChannel();
       await onReviewComment(deps(), reviewCommentEvent(payload({ body: "v1" })));
-      await upsertIdentity(db, {
-        githubUserId: 7,
-        githubLogin: "flo",
-        slackUserId: "U7",
-        source: "self-link",
-      });
+      await linkFlo(db);
       return {
         ...deps(),
         authorPoster: { getUserToken: async () => "xoxp-flo", onInvalidToken: async () => {} },
@@ -397,15 +369,7 @@ describe("onReviewComment (U6)", () => {
 
   it("never posts a failed create once the comment is deleted before the retry (B6)", async () => {
     await seedChannel();
-    const post = slack.post.bind(slack);
-    let fail = true;
-    slack.post = async (channel, message, opts) => {
-      if (fail) {
-        fail = false;
-        throw new Error("transient Slack failure");
-      }
-      return post(channel, message, opts);
-    };
+    vi.spyOn(slack, "post").mockRejectedValueOnce(new Error("transient Slack failure"));
     await expect(onReviewComment(deps(), reviewCommentEvent(payload()))).rejects.toThrow(
       "transient Slack failure",
     );
@@ -424,12 +388,7 @@ describe("onReviewComment (U6)", () => {
 
   it("deletes a user-authored comment with that user's token", async () => {
     await seedChannel();
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     slack.profiles.set("U7", { name: "Flo Rider" });
     const authorPoster = { getUserToken: async () => "xoxp-flo", onInvalidToken: async () => {} };
     await onReviewComment({ ...deps(), authorPoster }, reviewCommentEvent(payload()));
@@ -487,12 +446,7 @@ describe("onReviewComment (U6)", () => {
 
   it("does not look up the author or images again for a comment already mirrored", async () => {
     await seedChannel();
-    await upsertIdentity(db, {
-      githubUserId: 7,
-      githubLogin: "flo",
-      slackUserId: "U7",
-      source: "self-link",
-    });
+    await linkFlo(db);
     await onReviewComment(deps(), reviewCommentEvent(payload()));
     const profile = vi.spyOn(slack, "profile");
     const embedImages = vi.fn(embedAll);
@@ -600,12 +554,6 @@ describe("onReviewComment (U6)", () => {
     expect(slack.messages).toHaveLength(1);
   });
 
-  it("posts a thread-starting review comment top-level (not under the PR root)", async () => {
-    await seedChannel();
-    await onReviewComment(deps(), reviewCommentEvent(payload()));
-    expect(slack.messages.at(-1)?.threadTs).toBeUndefined();
-  });
-
   it("threads a reply under the Slack message of the comment it replies to", async () => {
     await seedChannel();
     await onReviewComment(deps(), reviewCommentEvent(payload({ id: 55 })));
@@ -660,15 +608,7 @@ describe("onReviewComment (U6)", () => {
     });
     const reply = reviewCommentEvent(payload({ id: 56, in_reply_to_id: 55, body: "agreed" }));
     const failParentOnce = () => {
-      const post = slack.post.bind(slack);
-      let fail = true;
-      slack.post = async (channel, message, opts) => {
-        if (fail) {
-          fail = false;
-          throw new Error("transient Slack failure");
-        }
-        return post(channel, message, opts);
-      };
+      vi.spyOn(slack, "post").mockRejectedValueOnce(new Error("transient Slack failure"));
     };
 
     it("waits for the parent, then threads under it", async () => {
@@ -714,19 +654,21 @@ describe("onReviewComment (U6)", () => {
       { ...deps(), threadComments: false },
       reviewCommentEvent(payload({ id: 56, in_reply_to_id: 55 })),
     );
+    expect(slack.messages).toHaveLength(2);
     expect(slack.messages.at(-1)?.threadTs).toBeUndefined();
   });
 
   it("posts a reply top-level when its parent comment was never mirrored", async () => {
     await seedChannel();
     await onReviewComment(deps(), reviewCommentEvent(payload({ id: 56, in_reply_to_id: 999 })));
+    expect(slack.messages).toHaveLength(1);
     expect(slack.messages.at(-1)?.threadTs).toBeUndefined();
   });
 
   it("reconciles the channel from the payload when the comment arrives first (out-of-order)", async () => {
     await onReviewComment(deps(), reviewCommentEvent(payload()));
     expect(slack.channels).toHaveLength(1);
-    expect(slack.messages.at(-1)?.channel).toBeDefined();
+    expect(JSON.stringify(slack.messages.at(-1)?.blocks)).toContain("discussion_r55|Open");
   });
 
   it("ignores an inline comment from a bot", async () => {
@@ -748,15 +690,7 @@ describe("onReviewComment (U6)", () => {
 
   it("retries a failed Slack delivery without suppressing the comment", async () => {
     await seedChannel();
-    const post = slack.post.bind(slack);
-    let fail = true;
-    slack.post = async (channel, message, opts) => {
-      if (fail) {
-        fail = false;
-        throw new Error("transient Slack failure");
-      }
-      return post(channel, message, opts);
-    };
+    vi.spyOn(slack, "post").mockRejectedValueOnce(new Error("transient Slack failure"));
 
     await expect(onReviewComment(deps(), reviewCommentEvent(payload()))).rejects.toThrow(
       "transient Slack failure",

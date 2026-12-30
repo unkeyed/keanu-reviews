@@ -199,12 +199,9 @@ export const SECRET_KEYS = [
 ] as const;
 
 export class ConfigError extends Error {
-  readonly issues: string[];
-
   constructor(issues: string[]) {
     super(`Invalid configuration:\n  - ${issues.join("\n  - ")}`);
     this.name = "ConfigError";
-    this.issues = issues;
   }
 }
 

@@ -1,7 +1,6 @@
 import type { InstallationAuth } from "./auth.ts";
 import { type GithubRequestOptions, encodedRepoPath, githubPostJson } from "./http.ts";
 
-/** Post a comment on a PR (opt-in write — see the merge-comment feature). */
 export type PrCommenter = (repoFullName: string, number: number, body: string) => Promise<void>;
 
 /**

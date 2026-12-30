@@ -11,10 +11,6 @@ import { runReplayJobCli } from "./replayJob.ts";
 
 let db: Db;
 
-useTestDb((database) => {
-  db = database;
-});
-
 const io = () => ({ stdout: vi.fn(), stderr: vi.fn() });
 
 async function failedJob(id: string, raw: unknown = { kept: true }): Promise<void> {
@@ -23,6 +19,10 @@ async function failedJob(id: string, raw: unknown = { kept: true }): Promise<voi
 }
 
 describe("replay job CLI", () => {
+  useTestDb((freshDb) => {
+    db = freshDb;
+  });
+
   it("puts a failed job back in the queue and prints it", async () => {
     await failedJob("job-1");
     const { stdout, stderr } = io();
@@ -52,14 +52,6 @@ describe("replay job CLI", () => {
     expect((await db.select().from(jobs).where(eq(jobs.id, "job-2")))[0]?.status).toBe("pending");
   });
 
-  it("treats a lone option separator as a missing job id", async () => {
-    const { stdout, stderr } = io();
-    const open = vi.fn();
-    await expect(runReplayJobCli(["--"], { stdout, stderr }, open)).resolves.toBe(1);
-    expect(stderr).toHaveBeenCalledWith("Usage: pnpm jobs:replay <failed-job-id>");
-    expect(open).not.toHaveBeenCalled();
-  });
-
   it("exits 1 for a job that is not failed or kept no payload", async () => {
     await enqueueTestJob(db, {
       deliveryId: "pending-1",
@@ -80,14 +72,19 @@ describe("replay job CLI", () => {
       expect(stdout).not.toHaveBeenCalled();
     }
   });
+});
 
-  it("exits 1 with usage when no job id is given, before opening the context", async () => {
-    const { stdout, stderr } = io();
-    const open = vi.fn();
-    await expect(runReplayJobCli([], { stdout, stderr }, open)).resolves.toBe(1);
-    expect(stderr).toHaveBeenCalledWith("Usage: pnpm jobs:replay <failed-job-id>");
-    expect(open).not.toHaveBeenCalled();
-  });
+describe("replay job CLI argument validation", () => {
+  it.each([{ args: [] }, { args: ["--"] }])(
+    "rejects missing job id with $args before opening the context",
+    async ({ args }) => {
+      const { stdout, stderr } = io();
+      const open = vi.fn();
+      await expect(runReplayJobCli(args, { stdout, stderr }, open)).resolves.toBe(1);
+      expect(stderr).toHaveBeenCalledWith("Usage: pnpm jobs:replay <failed-job-id>");
+      expect(open).not.toHaveBeenCalled();
+    },
+  );
 
   it("exits 1 with the configuration error", async () => {
     const { stdout, stderr } = io();

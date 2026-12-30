@@ -175,14 +175,12 @@ async function listCheckRuns(
   load: (page: number) => Promise<{ total: number; items: CiCheckRun[] }>,
 ): Promise<{ items: CiCheckRun[]; truncated: boolean }> {
   const items: CiCheckRun[] = [];
-  let total = 0;
   for (let page = 1; page <= PAGE_LIMIT; page++) {
     const body = await load(page);
-    total = body.total;
     items.push(...body.items);
-    if (items.length >= total || body.items.length === 0) return { items, truncated: false };
+    if (items.length >= body.total || body.items.length === 0) return { items, truncated: false };
   }
-  return { items, truncated: items.length < total };
+  return { items, truncated: true };
 }
 
 function numberField(value: unknown): number {

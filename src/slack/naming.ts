@@ -37,8 +37,7 @@ export function slugify(input: string): string {
   return input
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .replace(/-{2,}/g, "-");
+    .replace(/^-+|-+$/g, "");
 }
 
 export function channelName(input: ChannelNameInput): string {

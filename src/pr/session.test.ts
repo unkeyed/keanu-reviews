@@ -61,14 +61,17 @@ const payload = (
 const deps = () => handlerDeps(db, slack);
 const arrival = (key: string) => key as ArrivalKey;
 
+const linkAuthor = () =>
+  upsertIdentity(db, {
+    githubUserId: 100,
+    githubLogin: "oz",
+    slackUserId: "U100",
+    source: "self-link",
+  });
+
 describe("PR session channel convergence (U4 channel lifecycle)", () => {
   it("invites the linked PR author into the channel on open", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 100,
-      githubLogin: "oz",
-      slackUserId: "U100",
-      source: "self-link",
-    });
+    await linkAuthor();
     await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
     expect(slack.invites).toEqual([{ channelId: "C1", userIds: ["U100"] }]);
     await convergePullRequest(deps(), pullRequestEvent(payload("synchronize")));
@@ -76,12 +79,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
   });
 
   it("shows the PR author's plain name in 'Opened by', never a ping", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 100,
-      githubLogin: "oz",
-      slackUserId: "U100",
-      source: "self-link",
-    });
+    await linkAuthor();
     slack.profiles.set("U100", { name: "Oz Perkins" });
     await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
     const blocks = JSON.stringify(slack.messages);
@@ -90,12 +88,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
   });
 
   it("archives a merged PR and warns when Slack refuses to invite its author", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 100,
-      githubLogin: "oz",
-      slackUserId: "U100",
-      source: "self-link",
-    });
+    await linkAuthor();
     slack.uninvitableUsers.set("U100", "user_is_restricted");
     const warn = vi.fn();
     const d = { ...deps(), logger: { ...createLogger("error"), warn } };
@@ -128,12 +121,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
   });
 
   it("shows the shipped author's plain Slack name, never an @-ping", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 100,
-      githubLogin: "oz",
-      slackUserId: "U100",
-      source: "self-link",
-    });
+    await linkAuthor();
     slack.profiles.set("U100", { name: "Oz Perkins" });
     const d = { ...deps(), shippedChannel: "C0SHIPPED" };
     await convergePullRequest(d, pullRequestEvent(payload("opened")));
@@ -145,12 +133,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
   });
 
   it("labels #shipped with the login when Slack's profile read fails", async () => {
-    await upsertIdentity(db, {
-      githubUserId: 100,
-      githubLogin: "oz",
-      slackUserId: "U100",
-      source: "self-link",
-    });
+    await linkAuthor();
     const d = { ...deps(), shippedChannel: "C0SHIPPED" };
     await convergePullRequest(d, pullRequestEvent(payload("opened")));
     vi.spyOn(slack, "profile").mockRejectedValue(new SlackApiError("users.info", "ratelimited"));
@@ -414,12 +397,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
     await convergePullRequest(deps(), pullRequestEvent(payload("closed", { merged: true })));
     expect(slack.channel("C1")?.archived).toBe(true);
 
-    await upsertIdentity(db, {
-      githubUserId: 100,
-      githubLogin: "oz",
-      slackUserId: "U100",
-      source: "self-link",
-    });
+    await linkAuthor();
     const before = slack.messages.length;
 
     await expect(
@@ -455,12 +433,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
   it("unarchives before writing when a merged PR is reopened after the author links late", async () => {
     await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
     await convergePullRequest(deps(), pullRequestEvent(payload("closed", { merged: true })));
-    await upsertIdentity(db, {
-      githubUserId: 100,
-      githubLogin: "oz",
-      slackUserId: "U100",
-      source: "self-link",
-    });
+    await linkAuthor();
 
     await expect(
       convergePullRequest(
@@ -540,15 +513,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
   });
 
   it("reuses a persisted channel and effect key after a root-post failure", async () => {
-    const post = slack.post.bind(slack);
-    let fail = true;
-    slack.post = async (channel, message, opts) => {
-      if (fail) {
-        fail = false;
-        throw new Error("transient Slack failure");
-      }
-      return post(channel, message, opts);
-    };
+    vi.spyOn(slack, "post").mockRejectedValueOnce(new Error("transient Slack failure"));
 
     await expect(convergePullRequest(deps(), pullRequestEvent(payload("opened")))).rejects.toThrow(
       "transient Slack failure",
@@ -562,15 +527,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
 
   it("retries Slack reconciliation after a rename failure without regressing source state", async () => {
     await convergePullRequest(deps(), pullRequestEvent(payload("opened", { draft: true })));
-    const rename = slack.rename.bind(slack);
-    let fail = true;
-    slack.rename = async (channelId, name) => {
-      if (fail) {
-        fail = false;
-        throw new Error("rename failed");
-      }
-      return rename(channelId, name);
-    };
+    vi.spyOn(slack, "rename").mockRejectedValueOnce(new Error("rename failed"));
 
     const ready = payload("ready_for_review", {
       draft: false,
@@ -589,15 +546,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
 
   it("retries archive after rename succeeded but archive failed", async () => {
     await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
-    const archive = slack.archive.bind(slack);
-    let fail = true;
-    slack.archive = async (channelId) => {
-      if (fail) {
-        fail = false;
-        throw new Error("archive failed");
-      }
-      return archive(channelId);
-    };
+    vi.spyOn(slack, "archive").mockRejectedValueOnce(new Error("archive failed"));
 
     const closed = payload("closed", {
       updated_at: "2026-08-11T12:01:00Z",
@@ -665,15 +614,7 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
 
   it("retries a terminal lifecycle note before archiving the channel", async () => {
     await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
-    const post = slack.post.bind(slack);
-    let fail = true;
-    slack.post = async (channel, message, opts) => {
-      if (fail) {
-        fail = false;
-        throw new Error("note failed");
-      }
-      return post(channel, message, opts);
-    };
+    vi.spyOn(slack, "post").mockRejectedValueOnce(new Error("note failed"));
     const closed = payload("closed", { updated_at: "2026-08-11T12:01:00Z" });
 
     await expect(convergePullRequest(deps(), pullRequestEvent(closed))).rejects.toThrow(
@@ -688,17 +629,9 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
 
   it("archives a terminal-first event after a root-post failure and retry", async () => {
     const operations: string[] = [];
-    const post = slack.post.bind(slack);
     const rename = slack.rename.bind(slack);
     const archive = slack.archive.bind(slack);
-    let fail = true;
-    slack.post = async (channel, message, opts) => {
-      if (fail) {
-        fail = false;
-        throw new Error("root failed");
-      }
-      return post(channel, message, opts);
-    };
+    vi.spyOn(slack, "post").mockRejectedValueOnce(new Error("root failed"));
     slack.rename = async (channelId, name) => {
       operations.push("rename");
       return rename(channelId, name);
@@ -888,7 +821,6 @@ describe("PR session channel convergence (U4 channel lifecycle)", () => {
       ),
     );
     expect(slack.channel("C-LEGACY")?.name).toBe("pr-unkey-api-1423-add-better-auth");
-    expect(slack.channel("C-LEGACY")?.name).not.toContain("oz");
 
     await convergePullRequest(
       deps(),

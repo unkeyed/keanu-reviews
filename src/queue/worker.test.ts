@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDispatcher } from "#app";
 import type { JobRow } from "#db";
-import { type Logger, Permanent, Retry, createLogger, leaseWaitMs } from "#lib";
+import { Permanent, Retry, createLogger, leaseWaitMs } from "#lib";
 import type { Db } from "../db/client.ts";
 import { jobs, pullRequests } from "../db/schema.ts";
 import { useTestDb } from "../db/testDb.ts";
@@ -201,9 +201,7 @@ describe("worker retry hints", () => {
     expect(((await availableAt(later.id)).at ?? 0) - clock).toBe(15 * 60_000);
   });
 
-  it("delivers a Slack effect once a crashed holder's lease lifts", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const start = Date.now();
+  async function claimRoot() {
     await applyPullRequestSource(db, {
       repoFullName: "unkey/api",
       number: 1,
@@ -212,6 +210,13 @@ describe("worker retry hints", () => {
     });
     const effect = keys.root(prId("unkey/api", 1));
     await claim(db, effect, new Date());
+    return effect;
+  }
+
+  it("delivers a Slack effect once a crashed holder's lease lifts", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    const effect = await claimRoot();
     const slack = new FakeSlackGateway();
     const job = await enqueue("effect-held");
     const worker = createWorker(db, quiet(), async () => {
@@ -228,14 +233,7 @@ describe("worker retry hints", () => {
   it("retries within seconds while a live run holds the Slack effect", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.now();
-    await applyPullRequestSource(db, {
-      repoFullName: "unkey/api",
-      number: 1,
-      githubPrId: 1,
-      currentState: "pr",
-    });
-    const effect = keys.root(prId("unkey/api", 1));
-    await claim(db, effect, new Date());
+    const effect = await claimRoot();
     const job = await enqueue("effect-live");
     const worker = createWorker(db, quiet(), async () => {
       await createLedger(db).deliver(effect, channelSink(new FakeSlackGateway(), "C1"), opened);
@@ -312,13 +310,11 @@ describe("worker concurrency", () => {
   const heldJobs = () => {
     const started: string[] = [];
     const releases = new Map<string, () => void>();
-    const signals = new Map<string, AbortSignal>();
-    const dispatch = async (job: JobRow, signal: AbortSignal) => {
+    const dispatch = async (job: JobRow) => {
       started.push(job.id);
-      signals.set(job.id, signal);
       await new Promise<void>((resolve) => releases.set(job.id, resolve));
     };
-    return { dispatch, started, signals, release: (id: string) => releases.get(id)?.() };
+    return { dispatch, started, release: (id: string) => releases.get(id)?.() };
   };
   const statuses = async () =>
     Object.fromEntries((await db.select().from(jobs)).map((j) => [j.id, j.status]));
@@ -632,12 +628,11 @@ describe("worker loop", () => {
     );
     return { claim, finish: (more: boolean) => finishers.shift()?.(more), finishJob };
   };
-  const loopLogger = (): Logger => quiet();
 
   it("does not overlap drains when one poll takes longer than the timer", async () => {
     vi.useFakeTimers();
     const { claim, finish } = pendingClaims();
-    const loop = startWorker({ claim }, loopLogger());
+    const loop = startWorker({ claim }, quiet());
 
     await vi.advanceTimersByTimeAsync(3_000);
     expect(claim).toHaveBeenCalledTimes(1);
@@ -652,7 +647,7 @@ describe("worker loop", () => {
   it("stop resolves after the in-flight job finishes and claims no further jobs", async () => {
     vi.useFakeTimers();
     const { claim, finish, finishJob } = pendingClaims();
-    const loop = startWorker({ claim }, loopLogger());
+    const loop = startWorker({ claim }, quiet());
     await vi.advanceTimersByTimeAsync(1_000);
     finish(true);
     await vi.advanceTimersByTimeAsync(0);
@@ -681,7 +676,7 @@ describe("worker loop", () => {
       queued -= 1;
       return { needsChannel: false, settled: Promise.resolve() };
     });
-    const loop = startWorker({ claim }, loopLogger(), 4);
+    const loop = startWorker({ claim }, quiet(), 4);
 
     await vi.advanceTimersByTimeAsync(17_000);
     expect(polls).toEqual([1_000, 3_000, 7_000, 12_000, 17_000]);
@@ -698,7 +693,7 @@ describe("worker loop", () => {
   it("drains at once when nudged, even mid-backoff", async () => {
     vi.useFakeTimers();
     const claim = vi.fn(async () => undefined);
-    const loop = startWorker({ claim }, loopLogger(), 4);
+    const loop = startWorker({ claim }, quiet(), 4);
     await vi.advanceTimersByTimeAsync(7_000);
     expect(claim).toHaveBeenCalledTimes(3);
 
@@ -711,7 +706,7 @@ describe("worker loop", () => {
   it("drains again right after the run in flight when nudged during it", async () => {
     vi.useFakeTimers();
     const { claim, finish } = pendingClaims();
-    const loop = startWorker({ claim }, loopLogger());
+    const loop = startWorker({ claim }, quiet());
     await vi.advanceTimersByTimeAsync(1_000);
     expect(claim).toHaveBeenCalledTimes(1);
 

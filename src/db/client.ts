@@ -83,9 +83,8 @@ export function createDb(
       host[next] as string,
     );
   };
-  // One worker runs jobs serially, so an unreachable host would stall every job
-  // while /health stays green. statement_timeout is not set here: it would be a
-  // startup parameter, which PgBouncer-style poolers reject. Set it on the role.
+  // PgBouncer-style poolers reject statement_timeout as a startup parameter.
+  // Set it on the role instead.
   const options = { max: 10, connect_timeout: 10, socket: openSocket };
   const sql = postgres(databaseUrl, options as postgres.Options<Record<string, never>>);
   skipRollbackOnceClosed(sql);

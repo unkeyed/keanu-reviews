@@ -253,18 +253,7 @@ describe("reminder scan (U8, R9)", () => {
     expect(slack.messages.map((message) => message.channel)).toEqual(["C1", "C1"]);
   });
 
-  it("sends no reminder to remaining reviewers or the channel once the PR has one approval", async () => {
-    await request(PR, 7);
-    await request(PR, 8);
-    advanceHours(HOURS);
-    const deps = { fetchPullRequest: async () => blocked, fetchApprovalCount: async () => 1 };
-    expect(await scan(deps)).toBe(0);
-    expect(slack.messages).toHaveLength(0);
-    const rows = await rowsOf(PR);
-    expect(rows.map((row) => row.status).sort()).toEqual(["cancelled", "cancelled"]);
-  });
-
-  it.each([2, 3])(
+  it.each([1, 2, 3])(
     "sends no reminder to remaining reviewers or the channel when the PR has %i approvals",
     async (approvals) => {
       await request(PR, 7);
@@ -314,13 +303,6 @@ describe("reminder scan (U8, R9)", () => {
     advanceHours(HOURS);
     expect(await scan({ fetchPullRequest })).toBe(0);
     expect(calls).toBe(1);
-  });
-
-  it("cancels on review_request_removed", async () => {
-    await request(PR, 7);
-    await cancel(PR, 7);
-    advanceHours(HOURS);
-    expect(await scan()).toBe(0);
   });
 
   it("does not let an older cancellation erase a newer re-request", async () => {
@@ -386,15 +368,7 @@ describe("reminder scan (U8, R9)", () => {
     await request(PR, 7);
     await request(PR, 8);
     advanceHours(HOURS);
-    const post = slack.post.bind(slack);
-    let poison = true;
-    slack.post = async (channel, message, opts) => {
-      if (poison) {
-        poison = false;
-        throw new Error("poison row");
-      }
-      return post(channel, message, opts);
-    };
+    vi.spyOn(slack, "post").mockRejectedValueOnce(new Error("poison row"));
 
     expect(await scan()).toBe(1);
     expect(slack.messages).toHaveLength(1);

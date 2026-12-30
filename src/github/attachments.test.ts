@@ -136,7 +136,7 @@ describe("GitHub attachment mirror", () => {
     }
   });
 
-  it("serves the bytes as an immutable, sandboxed image", async () => {
+  it("serves an immutable, sandboxed image across restarts with the same secret", async () => {
     const mirror = createGithubAttachmentMirror({ publicUrl, secret, fetch: served("image/png") });
     const res = await mirror.route.request(await mintedPath());
 
@@ -182,11 +182,6 @@ describe("GitHub attachment mirror", () => {
       expect((await mirror.route.request(path)).status, path).toBe(404);
     }
     expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("serves a URL minted before a restart that kept the secret", async () => {
-    const mirror = createGithubAttachmentMirror({ publicUrl, secret, fetch: served("image/png") });
-    expect((await mirror.route.request(await mintedPath())).status).toBe(200);
   });
 
   it("answers HEAD with GET's headers and releases the upstream body", async () => {

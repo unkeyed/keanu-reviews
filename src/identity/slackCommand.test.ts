@@ -146,13 +146,16 @@ describe("slash command /link-github (U9)", () => {
     });
   });
 
-  it("confirms the verified GitHub account once for the bound Slack user", async () => {
-    await createPending();
-    const body = new URLSearchParams({
-      user_id: "U7",
+  const confirmBody = (userId: string) =>
+    new URLSearchParams({
+      user_id: userId,
       team_id: TEAM_ID,
       text: `confirm ${CONFIRMATION_CODE}`,
     }).toString();
+
+  it("confirms the verified GitHub account once for the bound Slack user", async () => {
+    await createPending();
+    const body = confirmBody("U7");
 
     const confirmed = await post(createApp(), body);
     expect(confirmed.status).toBe(200);
@@ -169,16 +172,8 @@ describe("slash command /link-github (U9)", () => {
 
   it("does not consume a confirmation presented by the wrong Slack user", async () => {
     await createPending();
-    const attackerBody = new URLSearchParams({
-      user_id: "U8",
-      team_id: TEAM_ID,
-      text: `confirm ${CONFIRMATION_CODE}`,
-    }).toString();
-    const ownerBody = new URLSearchParams({
-      user_id: "U7",
-      team_id: TEAM_ID,
-      text: `confirm ${CONFIRMATION_CODE}`,
-    }).toString();
+    const attackerBody = confirmBody("U8");
+    const ownerBody = confirmBody("U7");
 
     expect(await (await post(createApp(), attackerBody)).json()).toMatchObject({
       text: expect.stringContaining("invalid"),
@@ -191,11 +186,7 @@ describe("slash command /link-github (U9)", () => {
 
   it("rejects and cleans up an expired confirmation", async () => {
     await createPending({ stateExpiresAt: new Date(NOW + 1_000) });
-    const body = new URLSearchParams({
-      user_id: "U7",
-      team_id: TEAM_ID,
-      text: `confirm ${CONFIRMATION_CODE}`,
-    }).toString();
+    const body = confirmBody("U7");
 
     const res = await post(createApp({ now: () => NOW + 1_000 }), body);
     expect(await res.json()).toMatchObject({ text: expect.stringContaining("expired") });

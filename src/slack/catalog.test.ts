@@ -336,7 +336,7 @@ describe("effect keys", () => {
       issueComment: keys.issueComment(pr, 12),
       review: keys.review(pr, 13),
       reviewRequest: keys.reviewRequest(pr, 7, 2),
-      reminder: keys.reminder(pr, 7, 2),
+      reminder: keys.reminder(pr, 7, 3),
       shipped: keys.shipped(pr),
     } satisfies Record<keyof typeof keys, EffectKey>;
 
@@ -348,7 +348,7 @@ describe("effect keys", () => {
       issueComment: { prId: pr, kind: "issue_comment", ref: "12" },
       review: { prId: pr, kind: "review", ref: "13" },
       reviewRequest: { prId: pr, kind: "invite", ref: "7:2" },
-      reminder: { prId: pr, kind: "reminder", ref: "7:2" },
+      reminder: { prId: pr, kind: "reminder", ref: "7:3" },
       shipped: { prId: pr, kind: "shipped", ref: "shipped" },
     });
   });

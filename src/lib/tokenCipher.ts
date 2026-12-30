@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes as cryptoRandomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 const VERSION = "v1";
 const IV_BYTES = 12;
@@ -25,10 +25,7 @@ function decodeKey(keyMaterial: string): Buffer {
   return key;
 }
 
-export function createTokenCipher(
-  keyMaterial: string,
-  randomBytes: (size: number) => Buffer = cryptoRandomBytes,
-): TokenCipher {
+export function createTokenCipher(keyMaterial: string): TokenCipher {
   const key = decodeKey(keyMaterial);
 
   return {

@@ -110,9 +110,7 @@ async function reconcile(
   const rows = await listOpenPullRequestsForReconciliation(deps.db);
   const result = { ...ZERO, stillOpen: 0 };
 
-  for (let index = 0; index < rows.length; index++) {
-    const row = rows[index];
-    if (!row) continue;
+  for (const [index, row] of rows.entries()) {
     const fields = {
       repoFullName: row.repoFullName,
       number: row.number,

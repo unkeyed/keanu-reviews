@@ -48,7 +48,6 @@ describe("notifyShipped (R12)", () => {
     expect(msg?.channel).toBe("C0SHIPPED");
     const text = JSON.stringify(msg?.blocks);
     expect(text).toContain("unkey/api#1423");
-    expect(text).toContain("has shipped");
     expect(text).toContain("has shipped — by Oz Perkins");
   });
 

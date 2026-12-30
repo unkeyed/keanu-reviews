@@ -16,8 +16,8 @@ export interface UpsertIdentityInput {
   source: "self-link" | "admin-import" | "email-match";
 }
 
-export async function upsertIdentity(db: Db, input: UpsertIdentityInput): Promise<IdentityRow> {
-  const [row] = await db
+export async function upsertIdentity(db: Db, input: UpsertIdentityInput): Promise<void> {
+  await db
     .insert(identities)
     .values({ ...input, updatedAt: new Date() })
     .onConflictDoUpdate({
@@ -28,9 +28,7 @@ export async function upsertIdentity(db: Db, input: UpsertIdentityInput): Promis
         source: input.source,
         updatedAt: new Date(),
       },
-    })
-    .returning();
-  return row as IdentityRow;
+    });
 }
 
 export async function findByGithubId(
@@ -110,19 +108,9 @@ async function consumeNonce(db: Db, nonce: string, expiresAt: Date): Promise<boo
   return consumed.length > 0;
 }
 
-async function deleteExpiredGithubLinkArtifacts(
-  db: Db,
-  now = new Date(),
-): Promise<{ confirmations: number; nonces: number }> {
-  const confirmations = await db
-    .delete(githubLinkConfirmations)
-    .where(lte(githubLinkConfirmations.expiresAt, now))
-    .returning({ codeHash: githubLinkConfirmations.codeHash });
-  const nonces = await db
-    .delete(oauthStateNonces)
-    .where(lte(oauthStateNonces.expiresAt, now))
-    .returning({ nonceHash: oauthStateNonces.nonceHash });
-  return { confirmations: confirmations.length, nonces: nonces.length };
+async function deleteExpiredGithubLinkArtifacts(db: Db, now = new Date()): Promise<void> {
+  await db.delete(githubLinkConfirmations).where(lte(githubLinkConfirmations.expiresAt, now));
+  await db.delete(oauthStateNonces).where(lte(oauthStateNonces.expiresAt, now));
 }
 
 export type CreateGithubLinkConfirmationResult =

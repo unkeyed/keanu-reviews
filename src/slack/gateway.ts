@@ -169,8 +169,6 @@ function toSlackApiError(method: string, e: unknown): SlackApiError {
     if (err.data?.provided) parts.push(`provided scopes: ${err.data.provided}`);
     return new SlackApiError(method, code, {
       message: parts.join(" — "),
-      neededScope: err.data?.needed,
-      providedScopes: err.data?.provided,
       data: err.data,
       cause: e,
     });

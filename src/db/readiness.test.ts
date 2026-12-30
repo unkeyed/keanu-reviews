@@ -29,20 +29,13 @@ describe("database readiness", () => {
     await expect(createDbReadyCheck(testDb.db)()).resolves.toBeUndefined();
   });
 
-  it("rejects a database missing a required table", async () => {
-    await expectMissingTable("identities");
-  });
-
-  it("rejects a database that has not applied the lifecycle migration", async () => {
-    await expectMissingTable("pull_request_lifecycle_claims");
-  });
-
-  it.each(["github_link_confirmations", "oauth_state_nonces"])(
-    "rejects a database missing OAuth table %s",
-    async (table) => {
-      await expectMissingTable(table);
-    },
-  );
+  it.each([
+    "identities",
+    "pull_request_lifecycle_claims",
+    "github_link_confirmations",
+    "oauth_state_nonces",
+    "slack_user_tokens",
+  ])("rejects a database missing table %s", expectMissingTable);
 });
 
 describe("database readiness coverage", () => {
@@ -78,9 +71,5 @@ describe("database readiness coverage", () => {
     }
     expect(unprobed).toEqual([]);
     await expect(check()).resolves.toBeUndefined();
-  });
-
-  it("rejects a database that has not applied the Slack user token migration", async () => {
-    await expectMissingTable("slack_user_tokens");
   });
 });
