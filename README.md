@@ -93,7 +93,9 @@ GitHub App webhook  ──►  /webhooks/github  ──►  jobs table  ──�
   a per-PR lane in the process and a database lease across replicas. Jobs for
   different PRs run in parallel (`WORKER_CONCURRENCY`); jobs for one PR run one
   at a time, in arrival order. The queue holds a PR's next job back until its
-  current one finishes, so a burst on one PR never fills the worker's slots.
+  current one finishes, so a burst on one PR never fills the worker's slots. At
+  most four slots go to PRs that have no channel yet, because Slack channel
+  creation is slow and paced, so a burst of new PRs never fills them either.
 - **One-way boundary.** The bot reads GitHub and writes Slack. It never mutates
   GitHub except the opt-in merge comment and cross-model review request.
 
@@ -162,7 +164,7 @@ managed host, from its secret store) and are **never written to logs**. See
 | `PULLFROG_CROSS_REVIEW_REPOS` | _(off)_ | Comma-separated `owner/repo` list (case-insensitive) where each new PR gets a Pullfrog review on a different model family (a [GitHub write](#optional-github-writes)). |
 | `THREAD_COMMENTS` | `true` | Thread a review-comment reply under the original comment's Slack message (`false` keeps all comments flat). |
 | `ALLOWED_BOTS` | _(none)_ | Comma-separated bot logins to mirror (e.g. `pullfrog`). |
-| `WORKER_CONCURRENCY` | `4` | Jobs the worker runs at once. Jobs for the same PR always run one at a time. |
+| `WORKER_CONCURRENCY` | `32` | Jobs the worker runs at once. Jobs for the same PR always run one at a time, and at most 4 at once may be for PRs that have no channel yet. |
 | `REMINDER_HOURS` | `12` | Hours a review can be pending before one reminder fires. |
 | `REMINDER_SUPPRESS_APPROVALS` | `1` | Approvals that stop reminders for that PR (reviewers and the channel). |
 | `REMINDER_SCAN_INTERVAL_MS` | `60000` | How often the reminder scanner runs. |

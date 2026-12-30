@@ -105,6 +105,8 @@ const LOOKUP_CACHE_MS = 5 * 60_000;
 const LOOKUP_CACHE_ENTRIES = 5_000;
 const MAX_RATE_LIMIT_RETRIES = 1;
 const MAX_RATE_LIMIT_DELAY_MS = 5_000;
+const SLOW_POST_INTERVAL_MS = 250;
+const SLOW_POSTS_FOR_MS = 60_000;
 
 const UNINVITABLE_USER_ERRORS: ReadonlySet<string> = new Set([
   "cant_invite",
@@ -318,6 +320,24 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
       maxRetryDelayMs: MAX_RATE_LIMIT_DELAY_MS,
       sleep: options.sleep,
     });
+
+  // Slack also caps posts across the whole workspace, at an unpublished "several hundred" a
+  // minute. Once it rejects one, space every channel's posts out, or each worker slot would
+  // keep retrying into the same limit.
+  const now = options.now ?? Date.now;
+  const slowPostPacer = createPacer(SLOW_POST_INTERVAL_MS, options.sleep, options.now);
+  let slowPostsUntil = 0;
+  const withinWorkspaceLimit = async <T>(send: () => Promise<T>): Promise<T> => {
+    if (now() < slowPostsUntil) await slowPostPacer.run("post", async () => {});
+    try {
+      return await send();
+    } catch (error) {
+      if (error instanceof SlackApiError && error.code === "ratelimited") {
+        slowPostsUntil = now() + SLOW_POSTS_FOR_MS;
+      }
+      throw error;
+    }
+  };
 
   const withWritableChannel = async <T>(
     channel: string,
@@ -553,7 +573,9 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
                 unfurl_links: false,
                 unfurl_media: false,
               };
-              return poster.kind === "user" ? postAsUser(poster, args) : postAsBot(poster, args);
+              return withinWorkspaceLimit(() =>
+                poster.kind === "user" ? postAsUser(poster, args) : postAsBot(poster, args),
+              );
             },
             options.onImageFallback,
           );
