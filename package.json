@@ -15,6 +15,7 @@
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:quick": "vitest run --config vitest.quick.config.mjs",
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome format --write .",
