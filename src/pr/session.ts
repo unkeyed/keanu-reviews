@@ -102,7 +102,11 @@ export async function session<T>(
         let converged: ConvergeOutcome | undefined;
         if (source.cause.kind === "child") await followNewerSnapshot(deps, source.snapshot, signal);
         else converged = await converge(deps, source.snapshot, source.cause);
-        const readyPr = () => ready(deps, source.snapshot);
+        let lookup: Promise<ReadyPr> | undefined;
+        const readyPr = () => {
+          lookup ??= ready(deps, source.snapshot);
+          return lookup;
+        };
         return run(prSession(deps, signal, converged, { ready: readyPr, channel: readyPr }));
       }),
     ),

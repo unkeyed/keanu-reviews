@@ -1,3 +1,4 @@
+import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { jobArrivalKey, reconcileArrivalKey } from "#events";
@@ -25,9 +26,11 @@ import {
 
 let db: Db;
 let slack: FakeSlackGateway;
+let client: PGlite;
 
-useTestDb((database) => {
+useTestDb((database, client_) => {
   db = database;
+  client = client_;
 });
 beforeEach(async () => {
   slack = new FakeSlackGateway();
@@ -910,6 +913,16 @@ describe("PR session", () => {
       snapshot: pullRequestEvent(payload("synchronize", over)).pr,
       cause: { kind: "child" },
     }) as const;
+
+  it("shares one snapshot lookup across ready and channel accessors", async () => {
+    await convergePullRequest(deps(), pullRequestEvent(payload("opened")));
+    await session(deps(), child(), async (s) => {
+      const query = vi.spyOn(client, "query");
+      const [ready, row] = await Promise.all([s.ready(), s.channelPr(), s.channel()]);
+      expect(row.channelId).toBe(ready.channelId);
+      expect(query).toHaveBeenCalledTimes(1);
+    });
+  });
 
   it("builds a missing channel and root when a child event asks for a ready PR", async () => {
     const ready = await session(deps(), child(), (s) => s.ready());

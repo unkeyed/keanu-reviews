@@ -38,7 +38,7 @@ export async function createTestDb(): Promise<{ db: Db; client: PGlite }> {
  * Register before other setup hooks so they always see empty tables. Tests
  * changing DDL or session state must use createTestDb instead.
  */
-export function useTestDb(setDb: (db: Db) => void): void {
+export function useTestDb(setDb: (db: Db, client: PGlite) => void): void {
   let fixture: Awaited<ReturnType<typeof createTestDb>>;
   let reset: string;
 
@@ -49,7 +49,7 @@ export function useTestDb(setDb: (db: Db) => void): void {
     );
     if (!rows[0]?.tables) throw new Error("No migrated tables to reset");
     reset = `truncate table ${rows[0].tables} restart identity`;
-    setDb(fixture.db);
+    setDb(fixture.db, fixture.client);
   });
 
   beforeEach(async () => {
