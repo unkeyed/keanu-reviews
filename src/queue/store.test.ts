@@ -1,9 +1,9 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Db, type JobRow, createDb, jobs, processedDeliveries } from "#db";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { enqueueTestJob } from "../testing/queue.ts";
 import {
   LEASE_MS,
@@ -16,16 +16,12 @@ import {
 } from "./store.ts";
 
 let db: Db;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+useTestDb((database) => {
+  db = database;
 });
 afterEach(async () => {
   vi.useRealTimers();
-  await close();
 });
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -74,8 +70,9 @@ describe("enqueueDeliveryJob", () => {
       raw: { nested: { list: [1, "two"] } },
     });
 
-    expect(result).toEqual({ isNew: true, job: await row("d-new") });
-    expect(await row("d-new")).toMatchObject({
+    expect(result).toEqual({ isNew: true });
+    const job = claimed(await row("d-new"));
+    expect(job).toMatchObject({
       id: "d-new",
       deliveryId: "d-new",
       event: "issue_comment",
@@ -85,7 +82,6 @@ describe("enqueueDeliveryJob", () => {
       attempts: 0,
       claimedAt: null,
     });
-    const job = claimed(await row("d-new"));
     expect(job.availableAt.getTime()).toBe(job.createdAt.getTime());
   });
 

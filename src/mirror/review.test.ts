@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type HandlerDeps, handlers } from "#app";
 import { type ReviewEvent, jobArrivalKey, parseEvent } from "#events";
 import { upsertIdentity } from "#identity";
@@ -9,7 +9,7 @@ import { onCheckRun, onPullRequest } from "#reviews";
 import { SlackApiError } from "#slack";
 import type { Db } from "../db/client.ts";
 import { pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { PullRequestLifecycleBusyError } from "../pr/session.ts";
 import {
   applyPullRequestSource,
@@ -37,12 +37,11 @@ const handleReview = (deps: HandlerDeps, ev: ReviewEvent, arrivalKey = reviewArr
 
 let db: Db;
 let slack: FakeSlackGateway;
-let close: () => Promise<void>;
 
+useTestDb((database) => {
+  db = database;
+});
 beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
   slack = new FakeSlackGateway();
   const row = (
     await applyPullRequestSource(db, {
@@ -54,7 +53,6 @@ beforeEach(async () => {
   ).row;
   await setChannel(db, row.id, "C1", "ts-root");
 });
-afterEach(() => close());
 
 const deps = (over: Partial<HandlerDeps> = {}) => handlerDeps(db, slack, over);
 const reminderRow = async () =>

@@ -1,6 +1,6 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { jobArrivalKey, reconcileArrivalKey } from "#events";
 import { upsertIdentity } from "#identity";
 import { type ArrivalKey, Retry, createLogger } from "#lib";
@@ -8,7 +8,7 @@ import { scheduleReminder } from "#reminders";
 import { SlackApiError, keys } from "#slack";
 import type { Db } from "../db/client.ts";
 import { identities, pullRequests, reminders } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { handlerDeps } from "../testing/deps.ts";
 import { type PullRequestPayload, pullRequestEvent } from "../testing/events.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
@@ -28,11 +28,13 @@ let db: Db;
 let slack: FakeSlackGateway;
 let client: PGlite;
 
+useTestDb((database, client_) => {
+  db = database;
+  client = client_;
+});
 beforeEach(async () => {
-  ({ db, client } = await createTestDb());
   slack = new FakeSlackGateway();
 });
-afterEach(() => client.close());
 
 const payload = (
   action: string,

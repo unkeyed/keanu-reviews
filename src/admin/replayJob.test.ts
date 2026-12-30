@@ -1,23 +1,19 @@
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ConfigError } from "#config";
 import type { Db } from "../db/client.ts";
 import { jobs } from "../db/schema.ts";
-import { createTestDb } from "../db/testDb.ts";
+import { useTestDb } from "../db/testDb.ts";
 import { testContext } from "../testing/context.ts";
 import { FakeSlackGateway } from "../testing/fakeSlack.ts";
 import { enqueueTestJob } from "../testing/queue.ts";
 import { runReplayJobCli } from "./replayJob.ts";
 
 let db: Db;
-let close: () => Promise<void>;
 
-beforeEach(async () => {
-  const t = await createTestDb();
-  db = t.db;
-  close = () => t.client.close();
+useTestDb((database) => {
+  db = database;
 });
-afterEach(() => close());
 
 const io = () => ({ stdout: vi.fn(), stderr: vi.fn() });
 
