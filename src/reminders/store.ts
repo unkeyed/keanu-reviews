@@ -164,7 +164,7 @@ export async function claimReminder(
   return row;
 }
 
-export async function deferReminders(
+export async function deferReminder(
   db: Db,
   listed: readonly ReminderRow[],
   availableAt: Date,

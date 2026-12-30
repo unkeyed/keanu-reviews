@@ -5,7 +5,7 @@ import type { PrId } from "#lib";
 import {
   cancelForReviewer,
   claimReminder,
-  deferReminders,
+  deferReminder,
   listDueWithContext,
   pushReminderDue,
   scheduleReminder,
@@ -605,7 +605,7 @@ describe("reminder scan (U8, R9)", () => {
   });
 });
 
-describe("deferReminders", () => {
+describe("deferReminder", () => {
   it("only defers matching id and generation pairs that are still claimable", async () => {
     await heldRequest(PR, 7);
     await heldRequest(PR, 8);
@@ -618,7 +618,7 @@ describe("deferReminders", () => {
     // Reviewer 7 now has the same generation as listed reviewer 8 and is still due.
     const renewed = await heldRequest(PR, 7, MONDAY);
     await claimReminder(db, claimed.id, now);
-    await deferReminders(
+    await deferReminder(
       db,
       listed.map(({ reminder }) => reminder),
       new Date(clock + HOLD_MS),
@@ -636,7 +636,7 @@ describe("deferReminders", () => {
   it("leaves due reminders alone for an empty list", async () => {
     const row = await heldRequest(PR, 7);
     advanceHours(HOURS);
-    await deferReminders(db, [], new Date(clock + HOLD_MS), new Date(clock));
+    await deferReminder(db, [], new Date(clock + HOLD_MS), new Date(clock));
     expect(await rowsOf(PR)).toEqual([row]);
   });
 
@@ -648,7 +648,7 @@ describe("deferReminders", () => {
     if (!listed) throw new Error("expected a due reminder");
     await claimReminder(db, listed.reminder.id, now);
 
-    await deferReminders(db, [listed.reminder], new Date(clock + HOLD_MS), now);
+    await deferReminder(db, [listed.reminder], new Date(clock + HOLD_MS), now);
 
     const [row] = await rowsOf(PR);
     expect(row?.status).toBe("sending");
@@ -663,7 +663,7 @@ describe("deferReminders", () => {
     if (!listed) throw new Error("expected a due reminder");
     await cancel(PR, 7);
 
-    await deferReminders(db, [listed.reminder], new Date(clock + HOLD_MS), now);
+    await deferReminder(db, [listed.reminder], new Date(clock + HOLD_MS), now);
 
     const [row] = await rowsOf(PR);
     expect(row?.status).toBe("cancelled");
