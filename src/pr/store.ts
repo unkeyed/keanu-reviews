@@ -14,7 +14,13 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { type Db, type PullRequestRow, pullRequestLifecycleClaims, pullRequests } from "#db";
+import {
+  type Db,
+  type PullRequestRow,
+  pullRequestLifecycleClaims,
+  pullRequests,
+  retryLostConnection,
+} from "#db";
 import type { PrState } from "#events";
 import type { ArrivalKey, PrId } from "#lib";
 
@@ -102,6 +108,12 @@ export async function applyPullRequestSource(db: Db, input: PrSourceInput): Prom
 
 export const PULL_REQUEST_LIFECYCLE_LEASE_MS = 5 * 60_000;
 
+/**
+ * An orphaned lease blocks its PR until it expires, so outlast a database
+ * restart. This has to fit in the 20 s a shutdown allows.
+ */
+const LEASE_RETRY_WINDOW_MS = 15_000;
+
 export interface PullRequestLifecycleClaim {
   githubPrId: number;
   claimToken: string;
@@ -119,24 +131,31 @@ export async function claimPullRequestLifecycle(
   );
   const claimToken = randomUUID();
 
-  const [inserted] = await db
-    .insert(pullRequestLifecycleClaims)
-    .values({ githubPrId, claimToken, claimedAt: now })
-    .onConflictDoNothing({ target: pullRequestLifecycleClaims.githubPrId })
-    .returning();
-  if (inserted) return inserted;
+  // The token is new to this call, so finding it on a repeat means our first
+  // attempt landed and only its reply was lost.
+  return retryLostConnection(LEASE_RETRY_WINDOW_MS, async () => {
+    const [inserted] = await db
+      .insert(pullRequestLifecycleClaims)
+      .values({ githubPrId, claimToken, claimedAt: now })
+      .onConflictDoNothing({ target: pullRequestLifecycleClaims.githubPrId })
+      .returning();
+    if (inserted) return inserted;
 
-  const [reclaimed] = await db
-    .update(pullRequestLifecycleClaims)
-    .set({ claimToken, claimedAt: now })
-    .where(
-      and(
-        eq(pullRequestLifecycleClaims.githubPrId, githubPrId),
-        lte(pullRequestLifecycleClaims.claimedAt, leaseExpiredAt),
-      ),
-    )
-    .returning();
-  return reclaimed;
+    const [reclaimed] = await db
+      .update(pullRequestLifecycleClaims)
+      .set({ claimToken, claimedAt: now })
+      .where(
+        and(
+          eq(pullRequestLifecycleClaims.githubPrId, githubPrId),
+          or(
+            lte(pullRequestLifecycleClaims.claimedAt, leaseExpiredAt),
+            eq(pullRequestLifecycleClaims.claimToken, claimToken),
+          ),
+        ),
+      )
+      .returning();
+    return reclaimed;
+  });
 }
 
 export async function pullRequestLifecycleClaimedAt(
@@ -172,16 +191,19 @@ export async function releasePullRequestLifecycle(
   db: Db,
   claim: PullRequestLifecycleClaim,
 ): Promise<boolean> {
-  const rows = await db
-    .delete(pullRequestLifecycleClaims)
-    .where(
-      and(
-        eq(pullRequestLifecycleClaims.githubPrId, claim.githubPrId),
-        eq(pullRequestLifecycleClaims.claimToken, claim.claimToken),
-      ),
-    )
-    .returning({ githubPrId: pullRequestLifecycleClaims.githubPrId });
-  return rows.length > 0;
+  return retryLostConnection(LEASE_RETRY_WINDOW_MS, async (repeat) => {
+    const rows = await db
+      .delete(pullRequestLifecycleClaims)
+      .where(
+        and(
+          eq(pullRequestLifecycleClaims.githubPrId, claim.githubPrId),
+          eq(pullRequestLifecycleClaims.claimToken, claim.claimToken),
+        ),
+      )
+      .returning({ githubPrId: pullRequestLifecycleClaims.githubPrId });
+    // On a repeat, no row most likely means the first attempt deleted it.
+    return rows.length > 0 || repeat;
+  });
 }
 
 export async function deleteLifecycleClaimsBefore(db: Db, before: Date): Promise<number> {
