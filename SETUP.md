@@ -26,7 +26,7 @@ Plan for ~30 minutes.
 
 You need:
 
-- **Node ≥ 22** and **pnpm 10** (`npm i -g pnpm@10.34.10`).
+- **Node ≥ 22** and **pnpm 10** (`npm i -g pnpm@10.34.10`). Use the version pinned in `package.json` so the lockfile overrides apply.
 - A **public HTTPS URL** that reaches this service. GitHub and Slack must be able
   to POST to it. For production use your real host (a managed Node platform, container, etc.). For local
   testing, run a tunnel: `ngrok http 3000` and use the `https://…ngrok…` URL.
