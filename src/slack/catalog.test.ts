@@ -102,11 +102,32 @@ describe("extractEmbeddedImages", () => {
   });
 });
 
+describe("extractEmbeddedImages on unusual img tags", () => {
+  const x = "https://x/";
+  it.each([
+    ["a value holding >", `<img src="${x}a>b">`, [`${x}a>b`]],
+    ["a value holding <", `<img src="${x}a<b" alt="q">`, [`${x}a<b`]],
+    ["single quotes", `<img alt='q' src='${x}a'>`, [`${x}a`]],
+    ["mixed quotes", `<img src="${x}a'>`, [`${x}a`]],
+    ["several src attributes", `<img src="${x}a" src="${x}b">`, [`${x}a`]],
+    ["an empty src before a real one", `<img src="" src="${x}b">`, [`${x}b`]],
+    ["a later src that spans a bracket", `<img src="${x}a" src="${x}b<c">`, [`${x}b<c`]],
+    ["an earlier src when a later one spans >", `<img src="${x}a" src="${x}b>c">`, [`${x}a`]],
+    ["a data-src attribute", `<img data-src="${x}a">`, [`${x}a`]],
+    ["an unclosed tag", `<img src="${x}a"`, []],
+    ["an unclosed tag before a good one", `<img src="${x}a" <img src="${x}b">`, [`${x}b`]],
+  ])("reads %s", (_name, body, urls) => {
+    expect(extractEmbeddedImages(body).map((image) => image.url)).toEqual(urls);
+  });
+});
+
 describe("GitHub body parsing on hostile input", () => {
   const hostile = (unit: string, tail = "") =>
     unit.repeat(Math.floor((65_536 - tail.length) / unit.length)) + tail;
   const bodies: [string, string][] = [
     ["unclosed img tags", hostile('<img src="')],
+    ["many src attributes in an unclosed img tag", `<img ${'src="a" '.repeat(20_000)}`],
+    ["many src attributes before another tag", `<img ${'src="a" '.repeat(20_000)}<b>`],
     ["unclosed markdown images", hostile("![a](")],
     ["unclosed alt text", hostile("![")],
     ["unclosed links", hostile("<a ")],
@@ -126,6 +147,24 @@ describe("GitHub body parsing on hostile input", () => {
     cleanGithubMarkdown(body);
     extractEmbeddedImages(body);
     expect(performance.now() - start).toBeLessThan(250);
+  });
+
+  // Some bodies are only 2 KB: a cubic pattern would hang the test run on 64 KB instead of failing.
+  const spaces = (length: number) => " ".repeat(length);
+  it.each([
+    ...bodies,
+    ["an unclosed summary before a long space run", `<summary>${spaces(2_048)}x`],
+    ["an unclosed summary before many blank lines", `<summary>${"\n".repeat(2_048)}x`],
+    ["a closed summary around a long space run", `<summary>a${spaces(65_536)}b</summary>`],
+    ["unclosed summaries", hostile("<summary>")],
+    ["a heading with a long space run", `# a${spaces(65_536)}b`],
+    ["a quoted heading with a long space run", `> # a${spaces(65_536)}b`],
+    ["a heading with a stray carriage return", `# ${spaces(2_048)}a\rb`],
+    ["a heading of many hashes", hostile("# ", "x")],
+  ])("converts %s to mrkdwn without stalling", (_name, body) => {
+    const start = performance.now();
+    githubToMrkdwn(body);
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });
 
@@ -242,6 +281,30 @@ describe("githubToMrkdwn", () => {
     expect(githubToMrkdwn("`**x**` <!channel> [a|b](https://e.com/?q=1&r=2)")).toBe(
       "`**x**` &lt;!channel&gt; <https://e.com/?q=1&amp;r=2|a¦b>",
     );
+  });
+
+  it.each([
+    ["<summary> \n a  b \n </summary>", "*a  b*"],
+    ["<SUMMARY>a</Summary>", "*a*"],
+    ["<summary>$1 $&</summary>", "*$1 $&amp;*"],
+    ["<summary>a</summary><summary> b", "*a*\n b"],
+    ["<summary> a <summary> b </summary>", "*a  b*"],
+  ])("renders the summary %j", (body, expected) => {
+    expect(githubToMrkdwn(body)).toBe(expected);
+  });
+
+  it.each([
+    ["##  a  b  ##", "*a  b*"],
+    ["# a # ##", "*a #*"],
+    ["# a#", "*a#*"],
+    ["# ##", "*##*"],
+    ["# a \r ##", "*a*"],
+    ["# a\rb", "# a\rb"],
+    ["# a\u2028b", "# a\u2028b"],
+    ["#a", "#a"],
+    ["####### a", "####### a"],
+  ])("renders the heading %j", (body, expected) => {
+    expect(githubToMrkdwn(body)).toBe(expected);
   });
 
   it("only links http(s) targets", () => {
