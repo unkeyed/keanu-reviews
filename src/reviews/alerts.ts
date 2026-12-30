@@ -8,7 +8,7 @@ import {
   isTerminal,
 } from "#events";
 import { displayName, resolveSlackUser } from "#identity";
-import { type PrId, Retry } from "#lib";
+import { type PrId, Retry, errMessage } from "#lib";
 import type { ChannelPr, PrSession } from "#pr";
 import {
   type SourceStamp,
@@ -132,7 +132,18 @@ export async function releaseAlerts(
 
   const headSha = named ? trigger.headSha : pr.headSha;
   const onUnfinished = named ? undefined : trigger.onUnfinished;
-  if (!(await ciAllowsAlert(deps, pr, headSha, policy.absentMeansReady, attempt, onUnfinished))) {
+  const oldHead = trigger.kind === "requested" && s.converged?.headKnown === true;
+  if (
+    !(await ciAllowsAlert(
+      deps,
+      pr,
+      headSha,
+      policy.absentMeansReady,
+      attempt,
+      oldHead,
+      onUnfinished,
+    ))
+  ) {
     if (policy.recordWhenHeld) {
       for (const one of listed) await recordRequest(deps, pr.id, one, stamp);
     }
@@ -185,6 +196,7 @@ async function ciAllowsAlert(
   headSha: string | null,
   absentMeansReady: boolean,
   attempt: number,
+  oldHead: boolean,
   onUnfinished?: (runs: CheckRef[]) => void,
 ): Promise<boolean> {
   if (!headSha) return false;
@@ -194,6 +206,7 @@ async function ciAllowsAlert(
     deps.logger.info("review alert held: CI is not passing", { prId: pr.id, readiness, headSha });
     return false;
   }
+  if (oldHead && (await noChecksExpected(deps, pr))) return true;
   if (attempt < ABSENT_CI_ATTEMPTS) {
     throw new Retry(`CI has not reported yet for ${pr.repoFullName}#${pr.number}`, {
       headSha,
@@ -203,6 +216,18 @@ async function ciAllowsAlert(
   if (absentMeansReady) return true;
   deps.logger.info("review alert held: check runs have not registered", { prId: pr.id, headSha });
   return false;
+}
+
+async function noChecksExpected(deps: ReviewDeps, pr: ChannelPr): Promise<boolean> {
+  try {
+    return await deps.checkJobs.noneExpected(pr);
+  } catch (err) {
+    deps.logger.warn("could not tell whether checks may still register", {
+      prId: pr.id,
+      err: errMessage(err),
+    });
+    return false;
+  }
 }
 
 async function recordRequest(
