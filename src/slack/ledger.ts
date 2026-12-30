@@ -26,15 +26,15 @@ export async function claim(
   leaseMs = MESSAGE_LEASE_MS,
 ): Promise<MessageRow | undefined> {
   const natural = naturalKey(key);
-  await db
-    .insert(messages)
-    .values({ ...newEffect(key, natural), status: "pending" })
-    .onConflictDoNothing({ target: messages.naturalKey });
-
+  const sending = { status: "sending" as const, claimedAt: now };
   const [claimed] = await db
-    .update(messages)
-    .set({ status: "sending", claimedAt: now })
-    .where(claimable(natural, now, leaseMs))
+    .insert(messages)
+    .values({ ...newEffect(key, natural), ...sending })
+    .onConflictDoUpdate({
+      target: messages.naturalKey,
+      set: sending,
+      setWhere: claimable(natural, now, leaseMs),
+    })
     .returning();
   return claimed as MessageRow | undefined;
 }
