@@ -94,6 +94,8 @@ export interface SlackGateway {
   createChannel(name: string): Promise<string>;
   findChannelByName(name: string): Promise<string | undefined>;
   resolveChannel(idOrName: string): Promise<string | undefined>;
+  /** The channel's ID if this process knows it, otherwise `#name`, which only a bot `post` takes. */
+  channelRef(idOrName: string): string;
   rename(channel: string, name: string): Promise<void>;
   setTopic(channel: string, topic: string): Promise<void>;
   archive(channel: string): Promise<void>;
@@ -107,6 +109,7 @@ export interface SlackGateway {
   invite(channel: string, users: readonly string[]): Promise<RefusedInvite[]>;
   members(channel: string): Promise<string[]>;
   leave(channel: string, userToken: string): Promise<LeaveOutcome>;
+  /** Given a `#name`, a channel the bot must first join or unarchive is refused: that takes the ID. */
   post(
     channel: string,
     msg: RenderedMessage,
@@ -351,6 +354,8 @@ async function sendWithImageFallback<T>(
 }
 
 const looksLikeChannelId = (value: string): boolean => /^[CGD][A-Z0-9]{5,}$/.test(value);
+const isHashName = (channel: string): boolean => channel.startsWith("#");
+const hashName = (name: string): string => `#${name.replace(/^#/, "")}`;
 
 /** Marks every call as time a handler spends outside the database, pacing included. */
 function eachOutside(gateway: SlackGateway): SlackGateway {
@@ -362,6 +367,7 @@ function eachOutside(gateway: SlackGateway): SlackGateway {
     createChannel: wrap(gateway.createChannel),
     findChannelByName: wrap(gateway.findChannelByName),
     resolveChannel: wrap(gateway.resolveChannel),
+    channelRef: gateway.channelRef,
     rename: wrap(gateway.rename),
     setTopic: wrap(gateway.setTopic),
     archive: wrap(gateway.archive),
@@ -396,6 +402,7 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
   const resolvedChannels = new Map<string, string>();
   const cached = { ttlMs: LOOKUP_CACHE_MS, maxEntries: LOOKUP_CACHE_ENTRIES, now: options.now };
   const channelLookups = ttlCache<string, string | undefined>(cached);
+  const nameRefusals = ttlCache<string, SlackApiError | undefined>(cached);
   const emailLookups = ttlCache<string, string | undefined>(cached);
   const profiles = ttlCache<string, SlackProfile | undefined>(cached);
 
@@ -432,6 +439,7 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
     op: () => Promise<T>,
     rejoin: () => Promise<unknown> = () => bot("conversations.join", { channel }),
   ): Promise<T> => {
+    if (isHashName(channel)) return op();
     for (let attempt = 0; ; attempt++) {
       try {
         return await op();
@@ -581,6 +589,55 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
     return found;
   };
 
+  const postTo: SlackGateway["post"] = (channel, msg, opts) =>
+    postPacer.run(channel, () =>
+      call(async () => {
+        const { poster } = opts;
+        const result = await sendWithImageFallback(
+          channel,
+          msg,
+          "chat.postMessage",
+          (blocks) => {
+            const args = {
+              channel,
+              text: msg.text,
+              blocks,
+              thread_ts: opts.threadTs,
+              client_msg_id: opts.clientMsgId,
+              unfurl_links: false,
+              unfurl_media: false,
+            };
+            return withinWorkspaceLimit(() =>
+              poster.kind === "user" ? postAsUser(poster, args) : postAsBot(poster, args),
+            );
+          },
+          options.onImageFallback,
+        );
+        const postedTo = (result as { channel?: unknown })?.channel;
+        if (isHashName(channel) && typeof postedTo === "string" && looksLikeChannelId(postedTo)) {
+          resolvedChannels.set(channel, postedTo);
+        }
+        return ts(result);
+      }),
+    );
+
+  /**
+   * The first post to a name answers for those that arrive meanwhile: they go to the
+   * ID it returned, or share its refusal instead of queueing to be refused as well.
+   */
+  const postByName: SlackGateway["post"] = async (name, msg, opts) => {
+    const own: { post?: Promise<string> } = {};
+    const refusal = await nameRefusals.get(name, () => {
+      own.post = postTo(name, msg, opts);
+      return own.post.then(
+        () => undefined,
+        (error) => (error instanceof SlackApiError && !error.transient ? error : undefined),
+      );
+    });
+    if (refusal) throw refusal;
+    return own.post ?? postTo(resolvedChannels.get(name) ?? name, msg, opts);
+  };
+
   return eachOutside({
     createChannel: (name) =>
       createChannelPacer.run("create", () =>
@@ -599,13 +656,17 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
     listOpenChannels,
     resolveChannel: async (idOrName) => {
       if (looksLikeChannelId(idOrName)) return idOrName;
-      const cached = resolvedChannels.get(idOrName);
+      const cached = resolvedChannels.get(hashName(idOrName));
       if (cached) return cached;
       const channelId = await channelLookups.get(idOrName, () =>
         findChannelByName(idOrName.replace(/^#/, "")),
       );
-      if (channelId) resolvedChannels.set(idOrName, channelId);
+      if (channelId) resolvedChannels.set(hashName(idOrName), channelId);
       return channelId;
+    },
+    channelRef: (idOrName) => {
+      if (looksLikeChannelId(idOrName)) return idOrName;
+      return resolvedChannels.get(hashName(idOrName)) ?? hashName(idOrName);
     },
     rename: (channel, name) =>
       call(async () => {
@@ -693,32 +754,7 @@ export function createSlackGateway(token: string, options: SlackGatewayOptions =
         }
       }),
     post: (channel, msg, opts) =>
-      postPacer.run(channel, () =>
-        call(async () => {
-          const { poster } = opts;
-          const result = await sendWithImageFallback(
-            channel,
-            msg,
-            "chat.postMessage",
-            (blocks) => {
-              const args = {
-                channel,
-                text: msg.text,
-                blocks,
-                thread_ts: opts.threadTs,
-                client_msg_id: opts.clientMsgId,
-                unfurl_links: false,
-                unfurl_media: false,
-              };
-              return withinWorkspaceLimit(() =>
-                poster.kind === "user" ? postAsUser(poster, args) : postAsBot(poster, args),
-              );
-            },
-            options.onImageFallback,
-          );
-          return ts(result);
-        }),
-      ),
+      isHashName(channel) ? postByName(channel, msg, opts) : postTo(channel, msg, opts),
     update: (channel, messageTs, msg, userToken) =>
       postPacer.run(channel, () =>
         call(async () => {

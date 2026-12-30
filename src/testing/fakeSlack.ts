@@ -74,6 +74,10 @@ export class FakeSlackGateway implements SlackGateway {
     if (id) this.resolved.set(idOrName, id);
     return id;
   }
+  channelRef(idOrName: string): string {
+    if (/^[CGD][A-Z0-9]{5,}$/.test(idOrName)) return idOrName;
+    return this.resolved.get(idOrName) ?? `#${idOrName.replace(/^#/, "")}`;
+  }
   async rename(channelId: string, name: string): Promise<void> {
     const ch = this.channel(channelId);
     if (ch) ch.name = name;
@@ -131,12 +135,19 @@ export class FakeSlackGateway implements SlackGateway {
     return "left";
   }
   async post(
-    channel: string,
+    idOrHashName: string,
     msg: RenderedMessage,
     opts: { poster: Poster; threadTs?: string; clientMsgId: ClientMsgId },
   ): Promise<string> {
     const existing = this.clientMessageIds.get(opts.clientMsgId);
     if (existing) return existing;
+    let channel = idOrHashName;
+    if (channel.startsWith("#")) {
+      const named = this.channels.find((c) => `#${c.name}` === channel);
+      if (!named) throw fail("chat.postMessage", "channel_not_found");
+      if (named.archived) throw fail("chat.postMessage", "is_archived");
+      channel = named.id;
+    }
     const { poster } = opts;
     if (poster.kind === "user") {
       if (this.invalidTokens.has(poster.token)) throw fail("chat.postMessage", "token_revoked");
